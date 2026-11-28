@@ -208,19 +208,23 @@ function Canvas({ onImported }: { onImported: () => void }) {
         />
       </ReactFlow>
 
-      <div className="absolute top-3 left-3 flex flex-wrap gap-2">
-        {HUB_KINDS.map((k) => (
-          <ToolbarButton key={k} kind={k} />
-        ))}
-        <button className="btn-outline bg-ink-850/90" onClick={() => openDialog({ type: "pair" })}>
-          <Cable size={15} /> {t("topology.virtualPair")}
-        </button>
-      </div>
-      <div className="absolute top-3 right-3 flex gap-2">
-        <button className="btn-outline bg-ink-850/90" onClick={resetLayout} title={t("topology.autoLayoutTip")}>
-          <LayoutGrid size={15} /> {t("topology.autoLayout")}
-        </button>
-        <BackupMenu nodes={nodes} mirroredHubs={mirroredHubs} onImported={onImported} />
+      {/* One row that wraps: when the canvas is narrow (inspector open), the
+          right-hand buttons move to a second line instead of covering the left. */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start gap-2">
+        <div className="pointer-events-auto flex flex-wrap gap-2">
+          {HUB_KINDS.map((k) => (
+            <ToolbarButton key={k} kind={k} />
+          ))}
+          <button className="btn-outline bg-ink-850/90" onClick={() => openDialog({ type: "pair" })}>
+            <Cable size={15} /> {t("topology.virtualPair")}
+          </button>
+        </div>
+        <div className="pointer-events-auto ml-auto flex gap-2">
+          <button className="btn-outline bg-ink-850/90" onClick={resetLayout} title={t("topology.autoLayoutTip")}>
+            <LayoutGrid size={15} /> {t("topology.autoLayout")}
+          </button>
+          <BackupMenu nodes={nodes} mirroredHubs={mirroredHubs} onImported={onImported} />
+        </div>
       </div>
 
       {empty && <EmptyState />}

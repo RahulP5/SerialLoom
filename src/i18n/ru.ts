@@ -76,6 +76,7 @@ export const ru: Messages = {
   "trace.space": "Недостаточно места на диске",
   "trace.size": "Достигнут предел размера файла",
   "trace.writeError": "Ошибка записи",
+  "trace.content": "Содержимое файла",
   "trace.utc": "Время UTC",
   "trace.delta": "Δ времени",
   "trace.bytes": "Байты",

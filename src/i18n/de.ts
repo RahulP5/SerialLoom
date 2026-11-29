@@ -76,6 +76,7 @@ export const de: Messages = {
   "trace.space": "Nicht genug freier Speicherplatz",
   "trace.size": "Maximale Dateigröße erreicht",
   "trace.writeError": "Fehler beim Schreiben",
+  "trace.content": "Dateiinhalt",
   "trace.utc": "UTC-Zeit",
   "trace.delta": "Δ Zeit",
   "trace.bytes": "Bytes",

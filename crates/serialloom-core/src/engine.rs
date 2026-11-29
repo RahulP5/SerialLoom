@@ -774,6 +774,9 @@ mod tests {
                 seconds: 1,
                 path: None,
                 format: FileFormat::Hex,
+                nmea: None,
+                preview: false,
+                edge_id: None,
             })
         };
         let status =

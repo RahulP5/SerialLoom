@@ -91,6 +91,7 @@ export const en = {
   "trace.space": "Capture stopped: insufficient disk space",
   "trace.size": "Capture size limit reached",
   "trace.writeError": "Capture write failed",
+  "trace.content": "Trace contents",
   "trace.utc": "UTC time",
   "trace.delta": "Δ time",
   "trace.bytes": "Bytes",

@@ -23,6 +23,10 @@ export interface TraceStatus {
   running: boolean;
   pending: boolean;
   isFile: boolean;
+  /** What the capture was started with; direction is null when there is none. */
+  direction: Direction | null;
+  seconds: number;
+  format: FileFormat;
   nmea: NmeaExport | null;
   /** A file capture that also fills the trace window. */
   preview: boolean;

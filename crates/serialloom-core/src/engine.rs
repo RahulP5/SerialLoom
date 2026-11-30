@@ -773,7 +773,7 @@ mod tests {
                 direction: Direction::Rx,
                 seconds: 1,
                 path: None,
-                format: FileFormat::Hex,
+                format: FileFormat::Text,
                 nmea: None,
                 preview: false,
                 edge_id: Some("tcp:a:0".into()),
@@ -788,12 +788,16 @@ mod tests {
         engine.capture_link(&id, 0, start()).unwrap();
         std::thread::sleep(Duration::from_millis(1100));
         assert_eq!(status()["pending"], true);
-        assert_eq!(status()["edgeId"], "tcp:a:0");
+        let settings = |state: &serde_json::Value| {
+            ["direction", "seconds", "format", "edgeId"].map(|key| state[key].clone())
+        };
+        let chosen: [serde_json::Value; 4] = ["rx".into(), 1.into(), "text".into(), "tcp:a:0".into()];
+        assert_eq!(settings(&status()), chosen);
         engine.start_hub(&id).unwrap();
         wait_for(|| status()["records"].as_array().is_some_and(|r| !r.is_empty()));
         let captured = status();
         assert_eq!(captured["pending"], false);
-        assert_eq!(captured["edgeId"], "tcp:a:0");
+        assert_eq!(settings(&captured), chosen);
         assert_eq!(captured["records"][0]["bytes"], serde_json::json!(b"first"));
         engine.stop_hub(&id).unwrap();
         std::fs::remove_file(path).unwrap();

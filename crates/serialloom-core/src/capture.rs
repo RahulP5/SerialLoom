@@ -27,7 +27,7 @@ pub enum Direction {
     Both,
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FileFormat {
     #[default]
@@ -87,6 +87,9 @@ pub struct CaptureStatus {
     running: bool,
     pending: bool,
     is_file: bool,
+    direction: Option<Direction>,
+    seconds: u64,
+    format: FileFormat,
     nmea: Option<NmeaExport>,
     preview: bool,
     edge_id: Option<String>,
@@ -129,6 +132,8 @@ struct Output {
 
 pub(crate) struct Capture {
     direction: Direction,
+    seconds: u64,
+    format: FileFormat,
     start: Instant,
     deadline: Instant,
     stop: Arc<AtomicBool>,
@@ -149,6 +154,9 @@ pub(crate) fn status(capture: Option<&Capture>, include_records: bool) -> Captur
             running: false,
             pending: false,
             is_file: false,
+            direction: None,
+            seconds: 0,
+            format: FileFormat::default(),
             nmea: None,
             preview: false,
             edge_id: None,
@@ -169,6 +177,9 @@ pub(crate) fn pending_status(request: Option<&Result<CaptureRequest, String>>) -
         Some(Ok(request)) => {
             state.pending = true;
             state.is_file = request.path.is_some();
+            state.direction = Some(request.direction);
+            state.seconds = request.seconds;
+            state.format = request.format;
             state.nmea = request.nmea;
             state.preview = request.preview;
             state.edge_id = request.edge_id.clone();
@@ -302,6 +313,8 @@ impl Capture {
             })?;
         Ok(Self {
             direction,
+            seconds,
+            format,
             start,
             deadline,
             stop,
@@ -364,6 +377,9 @@ impl Capture {
             running: reason.is_none(),
             pending: false,
             is_file: self.is_file,
+            direction: Some(self.direction),
+            seconds: self.seconds,
+            format: self.format,
             nmea: self.nmea,
             preview: self.preview,
             edge_id: self.edge_id.clone(),

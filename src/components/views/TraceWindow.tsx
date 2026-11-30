@@ -82,6 +82,9 @@ export function TraceWindow({ options: initial }: { options: TraceOptions }) {
         if (first.current && (next.running || next.pending)) {
           // Reopened during a capture: show what it was started with.
           setFileMode(next.isFile);
+          if (next.direction) setDirection(next.direction);
+          setSeconds(next.seconds);
+          if (next.isFile) setFileFormat(next.format);
           setNmea(!!next.nmea);
           if (next.nmea) {
             setLogTimestamp(next.nmea.timestamp);

@@ -3,9 +3,10 @@ import { emit } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useT } from "../../i18n";
 import { ascii, hex } from "../../lib/format";
-import { capture, traceChanged, traceTime, type Direction, type FileFormat, type TraceOptions, type TraceRecord, type TraceStatus } from "../../lib/trace";
+import { capture, traceChanged, traceOptions, traceTime, type Direction, type FileFormat, type TraceOptions, type TraceRecord, type TraceStatus } from "../../lib/trace";
 
 const columnKeys = ["trace.utc", "trace.delta", "trace.direction", "trace.bytes", "trace.preview"] as const;
+const initialWidths = [158, 100, 80, 84, 440];
 
 function drag(event: PointerEvent<HTMLElement>, move: (x: number, y: number) => void) {
   if (event.button !== 0) return;
@@ -20,11 +21,12 @@ function drag(event: PointerEvent<HTMLElement>, move: (x: number, y: number) => 
   }, { once: true });
 }
 
-export function TraceWindow({ options }: { options: TraceOptions }) {
+export function TraceWindow({ options: initial }: { options: TraceOptions }) {
   const t = useT();
+  const [options, setOptions] = useState(initial);
   const [direction, setDirection] = useState<Direction>("both");
   const [seconds, setSeconds] = useState(60);
-  const [fileMode, setFileMode] = useState(options.fileMode);
+  const [fileMode, setFileMode] = useState(initial.fileMode);
   const [status, setStatus] = useState<TraceStatus>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,9 +39,11 @@ export function TraceWindow({ options }: { options: TraceOptions }) {
   const [fileFormat, setFileFormat] = useState<FileFormat>("hex");
   const [hexMode, setHexMode] = useState(false);
   const [split, setSplit] = useState(0.52);
+  const [widths, setWidths] = useState(initialWidths);
   const [preview, setPreview] = useState(true);
   const body = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLDivElement>(null);
+  const first = useRef(true);
   const liveRecords = status?.records ?? [];
   const records = (paused ?? liveRecords).filter((record) => record.sequence > clearedThrough);
   const clearTrace = () => {
@@ -50,6 +54,20 @@ export function TraceWindow({ options }: { options: TraceOptions }) {
   const displayed = selected ?? records.at(-1);
   const engaged = status?.running || status?.pending;
   const canStart = !engaged && !busy;
+  // Columns depend on the capture on screen, not on what is chosen for the next one.
+  const shown = columnKeys.map((key) => !status?.nmea
+    || (key === "trace.utc" || key === "trace.delta" ? logTimestamp : key !== "trace.direction" || logDirection));
+  const [showTime, showDelta, showDirection] = shown;
+  const hasRecords = !status?.isFile || status.preview;
+
+  useEffect(() => {
+    let closed = false;
+    let unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => getCurrentWindow().listen<TraceOptions>(traceOptions, ({ payload }) => setOptions(payload)))
+      .then((dispose) => { if (closed) dispose(); else unlisten = dispose; }).catch(() => {});
+    return () => { closed = true; unlisten?.(); };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -59,7 +77,19 @@ export function TraceWindow({ options }: { options: TraceOptions }) {
       pending = true;
       try {
         const next = await capture(options, { type: "status" });
-        if (active) setStatus(next);
+        if (!active) return;
+        setStatus(next);
+        if (first.current && (next.running || next.pending)) {
+          // Reopened during a capture: show what it was started with.
+          setFileMode(next.isFile);
+          setNmea(!!next.nmea);
+          if (next.nmea) {
+            setLogTimestamp(next.nmea.timestamp);
+            setLogDirection(next.nmea.direction);
+          }
+          if (next.isFile) setPreview(next.preview);
+        }
+        first.current = false;
       } catch (failure) {
         if (active) {
           setError(String(failure));
@@ -149,13 +179,13 @@ export function TraceWindow({ options }: { options: TraceOptions }) {
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={preview} disabled={!canStart}
               onChange={(e) => setPreview(e.target.checked)} />
-            {t("trace.interactive")}
+            {t("trace.livePreview")}
           </label>
         )}
         <select className="input w-auto" aria-label={t("trace.content")} disabled={!canStart}
-            value={nmea ? "nmea" : "raw"} onChange={(e) => setNmea(e.target.value === "nmea")}>
-            <option value="raw">{t("replay.raw")}</option>
-            <option value="nmea">NMEA 0183 ($ … CRLF)</option>
+          value={nmea ? "nmea" : "raw"} onChange={(e) => setNmea(e.target.value === "nmea")}>
+          <option value="raw">{t("replay.raw")}</option>
+          <option value="nmea">NMEA 0183</option>
         </select>
         {nmea && (
           <>
@@ -176,11 +206,11 @@ export function TraceWindow({ options }: { options: TraceOptions }) {
         <button className="btn-outline" disabled={busy} onClick={() => void update(!engaged)}>
           {t(engaged ? "common.stop" : "common.start")}
         </button>
-        {(!status?.isFile || preview || liveRecords.length > 0) && <button className="btn-outline" onClick={() => {
+        {hasRecords && <button className="btn-outline" onClick={() => {
           setPaused(paused ? null : records);
           if (paused) setSelected(undefined);
         }}>{t(paused ? "monitor.resume" : "monitor.pause")}</button>}
-        {(!status?.isFile || preview || liveRecords.length > 0) && (
+        {hasRecords && (
           <button className="btn-outline" onClick={clearTrace}
             disabled={!records.length && !(paused && liveRecords.some((record) => record.sequence > clearedThrough))}>
             {t("monitor.clear")}
@@ -192,35 +222,40 @@ export function TraceWindow({ options }: { options: TraceOptions }) {
       </p>}
       <div ref={body} className="grid min-h-0 flex-1" style={{ gridTemplateRows: `minmax(0, ${split}fr) 12px minmax(0, ${1 - split}fr)` }}>
         <div ref={table} className="min-h-0 overflow-auto rounded border border-ink-700">
-          <table className="w-full table-auto border-collapse text-left text-sm">
+          <table className="w-full table-fixed border-collapse text-left text-sm"
+            style={{ minWidth: widths.reduce((sum, width, index) => shown[index] ? sum + width : sum, 0) }}>
+            <colgroup>{widths.map((width, index) => shown[index] && <col key={index} style={{ width }} />)}</colgroup>
             <thead className="sticky top-0 bg-ink-800">
-              <tr>{columnKeys.filter((key) => (!nmea || logTimestamp || (key !== "trace.utc" && key !== "trace.delta"))
-                && (!nmea || logDirection || key !== "trace.direction")).map((key) => (
-                <th key={key} className={key === "trace.preview" ? "w-full p-2" : "whitespace-nowrap px-2 py-1"}>
+              <tr>{columnKeys.map((key, index) => shown[index] && (
+                <th key={key} className="relative p-2">
                   {t(key)}
+                  <div role="separator" aria-label={t(key)} aria-orientation="vertical" tabIndex={0}
+                    className="absolute right-0 top-0 h-full w-2 cursor-col-resize touch-none border-r border-ink-600"
+                    onPointerDown={(event) => drag(event, (x) => setWidths((previous) =>
+                      previous.map((value, i) => i === index ? Math.max(60, widths[index] + x) : value)))}
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                      event.preventDefault();
+                      setWidths((previous) => previous.map((value, i) => i === index
+                        ? Math.max(60, value + (event.key === "ArrowLeft" ? -10 : 10)) : value));
+                    }} />
                 </th>
               ))}</tr>
             </thead>
             <tbody>{records.map((record) => {
               const prior = delta[record.direction];
-              const stamp = record.timestamp;
-              const ticks = stamp.length === 26
-                ? Date.parse(stamp.slice(0, 23) + "Z") * 100 + Number(stamp.slice(23, 25))
-                : record.elapsedMs * 100;
-              delta[record.direction] = ticks;
+              delta[record.direction] = record.elapsedMs;
               return (
                 <tr key={record.sequence} className={`cursor-pointer border-t border-ink-700 font-mono ${displayed?.sequence === record.sequence ? "bg-ink-700" : "hover:bg-ink-800"}`}
                   tabIndex={0} aria-selected={displayed?.sequence === record.sequence}
                   onClick={() => setSelected(record)} onKeyDown={(e) => {
                     if (e.key === "Enter") setSelected(record);
                   }}>
-                  {(!nmea || logTimestamp) && <td className="whitespace-nowrap px-2 py-1">{record.timestamp.slice(11, -1)}</td>}
-                  {(!nmea || logTimestamp) && <td className="whitespace-nowrap px-2 py-1">{prior < 0 ? "—" : `+${Math.round((ticks - prior) / 100)} ms`}</td>}
-                  {(!nmea || logDirection) && <td className="whitespace-nowrap px-2 py-1">{record.direction.toUpperCase()}</td>}
-                  <td className="whitespace-nowrap px-2 py-1">{record.bytes.length}</td>
-                  <td className="w-full px-2 py-1">
-                    <div className="max-w-0 min-w-full truncate">{ascii(record.bytes)}</div>
-                  </td>
+                  {showTime && <td className="p-2">{record.timestamp.slice(11, -1)}</td>}
+                  {showDelta && <td className="p-2">{prior < 0 ? "—" : `+${record.elapsedMs - prior} ms`}</td>}
+                  {showDirection && <td className="p-2">{record.direction.toUpperCase()}</td>}
+                  <td className="p-2">{record.bytes.length}</td>
+                  <td className="truncate p-2">{ascii(record.bytes)}</td>
                 </tr>
               );
             })}</tbody>
@@ -257,6 +292,7 @@ export function TraceWindow({ options }: { options: TraceOptions }) {
       <footer className="text-xs text-ink-300">
         {t(status?.isFile ? "trace.file" : "trace.memory")}
         {!!status?.dropped && ` · ${t("trace.dropped")} ${status.dropped}`}
+        {!!status?.discarded && ` · ${t("trace.discarded")} ${status.discarded}`}
       </footer>
     </main>
   );

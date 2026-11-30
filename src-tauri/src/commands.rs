@@ -8,7 +8,7 @@ use serde::Serialize;
 use serialloom_core::config::{AppSettings, save_json};
 use serialloom_core::model::*;
 use serialloom_core::{Engine, Result as CoreResult};
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::AppState;
@@ -225,15 +225,18 @@ pub async fn open_trace_window(
     let mut hash = DefaultHasher::new();
     (&id, index).hash(&mut hash);
     let label = format!("trace-{:016x}", hash.finish());
-    if let Some(window) = app.get_webview_window(&label) {
-        window.unminimize().map_err(|error| error.to_string())?;
-        return window.set_focus().map_err(|error| error.to_string());
-    }
-
     let options = serde_json::json!({
         "id": id, "index": index, "source": source, "target": target,
         "forwardRx": forward_rx, "fileMode": file_mode, "edgeId": edge_id,
     });
+    if let Some(window) = app.get_webview_window(&label) {
+        // Two edges can share an endpoint: the window follows the one just used.
+        app.emit_to(&label, "serialloom://trace-options", &options)
+            .map_err(|error| error.to_string())?;
+        window.unminimize().map_err(|error| error.to_string())?;
+        return window.set_focus().map_err(|error| error.to_string());
+    }
+
     let parent = app
         .get_webview_window("main")
         .ok_or("main window is unavailable")?;

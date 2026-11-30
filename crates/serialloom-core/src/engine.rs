@@ -776,7 +776,7 @@ mod tests {
                 format: FileFormat::Hex,
                 nmea: None,
                 preview: false,
-                edge_id: None,
+                edge_id: Some("tcp:a:0".into()),
             })
         };
         let status =
@@ -788,10 +788,12 @@ mod tests {
         engine.capture_link(&id, 0, start()).unwrap();
         std::thread::sleep(Duration::from_millis(1100));
         assert_eq!(status()["pending"], true);
+        assert_eq!(status()["edgeId"], "tcp:a:0");
         engine.start_hub(&id).unwrap();
         wait_for(|| status()["records"].as_array().is_some_and(|r| !r.is_empty()));
         let captured = status();
         assert_eq!(captured["pending"], false);
+        assert_eq!(captured["edgeId"], "tcp:a:0");
         assert_eq!(captured["records"][0]["bytes"], serde_json::json!(b"first"));
         engine.stop_hub(&id).unwrap();
         std::fs::remove_file(path).unwrap();

@@ -51,7 +51,11 @@ A `replay` endpoint only sends. For a file, `replay.rs` plays raw bytes at a set
 
 ## Traffic capture
 
-Right-clicking a link opens a trace window or records the link's traffic to a file (`capture.rs`). A capture can be armed before the connection starts, so it sees the first bytes. It stops after 10 minutes, caps each file at 128 MB and keeps 20 GB free on the disk.
+Right-clicking a link opens a trace window or records the link's traffic to a file (`capture.rs`). A capture can be armed before the connection starts, so it sees the first bytes. It stops after 10 minutes, caps each file at 128 MB and keeps 20 GB free on the disk. A file recording can also fill the trace window (live preview).
+
+In NMEA 0183 mode, sentences are reassembled for each direction, from `$` or `!` through the line feed. Each carries the time of the read that completed it. Bytes outside sentences are left out and counted, and a sentence interrupted by dropped records is never joined to what follows.
+
+Two edges can share an endpoint (the hub edge and the dashed TCP edge), so a capture remembers the edge it was started from and only that edge shows the REC badge.
 
 ## Elevation
 

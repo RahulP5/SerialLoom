@@ -17,6 +17,7 @@ const FILE_LIMIT: u64 = 128_000_000;
 const QUEUE: usize = 64;
 const WINDOW_LINES: usize = 200;
 const WINDOW_BYTES: usize = 131_072;
+const MAX_SENTENCE: usize = 1024;
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,10 +47,13 @@ pub struct CaptureRequest {
     pub nmea: Option<NmeaExport>,
     #[serde(default)]
     pub preview: bool,
+    /// Topology edge the capture was started from; two edges can share an endpoint.
+    #[serde(default)]
     pub edge_id: Option<String>,
 }
 
-#[derive(Deserialize)]
+/// The columns kept with each sentence of an NMEA 0183 capture.
+#[derive(Clone, Copy, Deserialize, Serialize)]
 pub struct NmeaExport {
     pub timestamp: bool,
     pub direction: bool,
@@ -83,9 +87,12 @@ pub struct CaptureStatus {
     running: bool,
     pending: bool,
     is_file: bool,
+    nmea: Option<NmeaExport>,
+    preview: bool,
     edge_id: Option<String>,
     remaining_seconds: u64,
     dropped: u64,
+    discarded: u64,
     reason: Option<&'static str>,
     detail: Option<String>,
     records: Vec<CaptureRecord>,
@@ -96,6 +103,8 @@ struct Record {
     elapsed_ms: u64,
     direction: Direction,
     bytes: Vec<u8>,
+    /// Records of this direction were dropped just before this one.
+    gap: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -113,6 +122,8 @@ struct Output {
     records: VecDeque<CaptureRecord>,
     bytes: usize,
     sequence: u64,
+    /// Bytes an NMEA 0183 capture left out because they were not part of a sentence.
+    discarded: u64,
     end: Option<(&'static str, Option<String>)>,
 }
 
@@ -122,7 +133,11 @@ pub(crate) struct Capture {
     deadline: Instant,
     stop: Arc<AtomicBool>,
     dropped: AtomicU64,
+    rx_gap: AtomicBool,
+    tx_gap: AtomicBool,
     is_file: bool,
+    nmea: Option<NmeaExport>,
+    preview: bool,
     edge_id: Option<String>,
     output: Arc<Mutex<Output>>,
     queue: SyncSender<Record>,
@@ -134,9 +149,12 @@ pub(crate) fn status(capture: Option<&Capture>, include_records: bool) -> Captur
             running: false,
             pending: false,
             is_file: false,
+            nmea: None,
+            preview: false,
             edge_id: None,
             remaining_seconds: 0,
             dropped: 0,
+            discarded: 0,
             reason: None,
             detail: None,
             records: vec![],
@@ -151,6 +169,8 @@ pub(crate) fn pending_status(request: Option<&Result<CaptureRequest, String>>) -
         Some(Ok(request)) => {
             state.pending = true;
             state.is_file = request.path.is_some();
+            state.nmea = request.nmea;
+            state.preview = request.preview;
             state.edge_id = request.edge_id.clone();
             state.remaining_seconds = request.seconds;
         }
@@ -209,18 +229,25 @@ impl Capture {
                         break ("stopped", None);
                     }
                     let records = if nmea.is_some() {
-                        sentences.split(&record)
+                        let (records, discarded) = sentences.split(record);
+                        if discarded > 0 {
+                            worker_output.lock().discarded += discarded;
+                        }
+                        records
                     } else {
                         vec![record]
                     };
+                    if records.is_empty() {
+                        continue;
+                    }
                     if let Some((file, directory)) = &mut file {
-                        let line: String = records.iter().map(|record| match &nmea {
-                            Some(options) => format_nmea(record, format, options),
-                            None => format_record(record, format),
-                        }).collect();
-                        if line.is_empty() {
-                            continue;
-                        }
+                        let line: String = records
+                            .iter()
+                            .map(|record| match &nmea {
+                                Some(options) => format_nmea(record, format, options),
+                                None => format_record(record, format),
+                            })
+                            .collect();
                         let size = line.len() as u64;
                         if file_bytes + size > FILE_LIMIT {
                             break ("size", None);
@@ -257,7 +284,11 @@ impl Capture {
                             let sequence = output.sequence;
                             output.records.push_back(CaptureRecord {
                                 sequence,
-                                timestamp: if nmea.is_some() { nmea_timestamp(record.time) } else { timestamp(record.time) },
+                                timestamp: if nmea.is_some() {
+                                    nmea_timestamp(record.time)
+                                } else {
+                                    timestamp(record.time)
+                                },
                                 elapsed_ms: record.elapsed_ms,
                                 direction: record.direction,
                                 bytes: record.bytes,
@@ -275,7 +306,11 @@ impl Capture {
             deadline,
             stop,
             dropped: AtomicU64::new(0),
+            rx_gap: AtomicBool::new(false),
+            tx_gap: AtomicBool::new(false),
             is_file,
+            nmea,
+            preview,
             edge_id,
             output,
             queue,
@@ -289,14 +324,21 @@ impl Capture {
         {
             return;
         }
+        let gap = if direction == Direction::Rx {
+            &self.rx_gap
+        } else {
+            &self.tx_gap
+        };
         let record = Record {
             time: SystemTime::now(),
             elapsed_ms: self.start.elapsed().as_millis() as u64,
             direction,
             bytes: bytes.to_vec(),
+            gap: gap.swap(false, Relaxed),
         };
         if let Err(TrySendError::Full(_)) = self.queue.try_send(record) {
             self.dropped.fetch_add(1, Relaxed);
+            gap.store(true, Relaxed);
         }
     }
 
@@ -322,6 +364,8 @@ impl Capture {
             running: reason.is_none(),
             pending: false,
             is_file: self.is_file,
+            nmea: self.nmea,
+            preview: self.preview,
             edge_id: self.edge_id.clone(),
             remaining_seconds: if reason.is_none() {
                 self.deadline
@@ -332,6 +376,7 @@ impl Capture {
                 0
             },
             dropped: self.dropped.load(Relaxed),
+            discarded: output.discarded,
             reason,
             detail,
             records: if include_records {
@@ -353,60 +398,68 @@ fn timestamp(time: SystemTime) -> String {
     DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+/// UTC time of the read that completed a sentence, to 10 µs.
 fn nmea_timestamp(time: SystemTime) -> String {
     let mut stamp = DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Micros, true);
-    // One digit before the UTC designator is below the display resolution.
     stamp.remove(stamp.len() - 2);
     stamp
 }
 
+/// Reassembles NMEA 0183 sentences, from `$` or `!` through the line feed,
+/// separately for each direction.
 #[derive(Default)]
 struct NmeaSentences {
     rx: Vec<u8>,
     tx: Vec<u8>,
-    last_timestamp: Option<SystemTime>,
 }
 
 impl NmeaSentences {
-    fn split(&mut self, record: &Record) -> Vec<Record> {
-        let sentence = match record.direction {
-            Direction::Rx => &mut self.rx,
-            Direction::Tx => &mut self.tx,
-            Direction::Both => return Vec::new(),
+    /// The sentences this record completes, and the number of bytes left out.
+    fn split(&mut self, record: Record) -> (Vec<Record>, u64) {
+        let sentence = if record.direction == Direction::Rx {
+            &mut self.rx
+        } else {
+            &mut self.tx
         };
-        let nanos = DateTime::<Utc>::from(record.time).timestamp_subsec_nanos();
-        let block_time = record.time - Duration::from_nanos(u64::from(nanos % 1_000_000));
         let mut output = Vec::new();
-        for &byte in &record.bytes {
-            if byte == b'$' {
-                sentence.clear();
-                sentence.push(byte);
-                continue;
-            }
-            if sentence.is_empty() {
-                continue;
-            }
+        let mut discarded = 0;
+        if record.gap {
+            // The rest of this sentence was dropped: joining what follows to it
+            // would show a sentence that was never on the line.
+            discarded += sentence.len();
+            sentence.clear();
+        }
+        for byte in record.bytes {
             match byte {
-                b'\n' if sentence.ends_with(b"\r") => {
+                b'$' | b'!' => {
+                    discarded += sentence.len();
+                    sentence.clear();
                     sentence.push(byte);
-                    let time = self.last_timestamp.map_or(block_time, |previous| {
-                        block_time.max(previous + Duration::from_micros(10))
-                    });
-                    self.last_timestamp = Some(time);
+                }
+                b'\n' if !sentence.is_empty() => {
+                    sentence.push(byte);
                     output.push(Record {
-                        time,
+                        time: record.time,
                         elapsed_ms: record.elapsed_ms,
                         direction: record.direction,
                         bytes: std::mem::take(sentence),
+                        gap: false,
                     });
                 }
-                b'\r' | 32..=126 if sentence.len() < 1024 && !sentence.ends_with(b"\r") => {
+                b'\r' | 32..=126
+                    if !sentence.is_empty()
+                        && sentence.len() < MAX_SENTENCE
+                        && !sentence.ends_with(b"\r") =>
+                {
                     sentence.push(byte);
                 }
-                _ => sentence.clear(),
+                _ => {
+                    discarded += sentence.len() + 1;
+                    sentence.clear();
+                }
             }
         }
-        output
+        (output, discarded as u64)
     }
 }
 
@@ -418,11 +471,15 @@ fn format_nmea(record: &Record, format: FileFormat, options: &NmeaExport) -> Str
         let _ = write!(output, "{}\t", nmea_timestamp(record.time));
     }
     if options.direction {
-        output.push_str(if record.direction == Direction::Rx { "RX\t" } else { "TX\t" });
+        output.push_str(if record.direction == Direction::Rx {
+            "RX\t"
+        } else {
+            "TX\t"
+        });
     }
     if matches!(format, FileFormat::Text | FileFormat::Both) {
-        let text = &record.bytes[..record.bytes.len() - 2];
-        output.push_str(std::str::from_utf8(text).expect("printable ASCII"));
+        // A sentence holds printable ASCII and its line ending only.
+        output.push_str(String::from_utf8_lossy(&record.bytes).trim_end_matches(['\r', '\n']));
     }
     if matches!(format, FileFormat::Both) {
         output.push('\t');
@@ -585,6 +642,7 @@ mod tests {
             elapsed_ms: 0,
             direction: Direction::Rx,
             bytes: vec![0, 0xFF, b'\n'],
+            gap: false,
         };
         assert_eq!(
             format_record(&record, FileFormat::Hex),
@@ -600,48 +658,146 @@ mod tests {
         );
     }
 
+    const ALL: NmeaExport = NmeaExport {
+        timestamp: true,
+        direction: true,
+    };
+    const DATA: NmeaExport = NmeaExport {
+        timestamp: false,
+        direction: false,
+    };
+
+    fn received(micros: u64, bytes: &[u8]) -> Record {
+        Record {
+            time: SystemTime::UNIX_EPOCH + Duration::from_micros(micros),
+            elapsed_ms: micros / 1000,
+            direction: Direction::Rx,
+            bytes: bytes.to_vec(),
+            gap: false,
+        }
+    }
+
+    fn sent(micros: u64, bytes: &[u8]) -> Record {
+        Record {
+            direction: Direction::Tx,
+            ..received(micros, bytes)
+        }
+    }
+
+    /// The exported lines, and the number of bytes left out.
+    fn export(
+        sentences: &mut NmeaSentences,
+        record: Record,
+        format: FileFormat,
+        options: NmeaExport,
+    ) -> (String, u64) {
+        let (records, discarded) = sentences.split(record);
+        let lines = records.iter().map(|r| format_nmea(r, format, &options)).collect();
+        (lines, discarded)
+    }
+
     #[test]
     fn nmea_export_reassembles_each_direction_and_uses_completion_time() {
         let mut sentences = NmeaSentences::default();
-        let record = |ms, direction, bytes: &[u8]| Record {
-            time: SystemTime::UNIX_EPOCH + Duration::from_millis(ms),
-            elapsed_ms: ms,
-            direction,
-            bytes: bytes.to_vec(),
-        };
-        let mut render = |record: &Record, format, options: &NmeaExport| -> String {
-            sentences.split(record).iter().map(|record| format_nmea(record, format, options)).collect()
-        };
-        let options = NmeaExport { timestamp: true, direction: true };
-        assert!(render(
-            &record(1, Direction::Rx, b"noise$GNRMC,1\r"),
-            FileFormat::Text,
-            &options,
-        ).is_empty());
+        let mut text = |record| export(&mut sentences, record, FileFormat::Text, ALL);
+        assert_eq!(text(received(1000, b"noise$GNRMC,1\r")), (String::new(), 5));
         assert_eq!(
-            render(&record(2, Direction::Tx, b"$GNHDT,2\r\n"), FileFormat::Text, &options),
+            text(sent(2000, b"$GNHDT,2\r\n")).0,
             "1970-01-01T00:00:00.00200Z\tTX\t$GNHDT,2\r\n"
         );
+        // Sentences completed by one read share its time, which is not rounded to the millisecond.
         assert_eq!(
-            render(
-                &record(3, Direction::Rx, b"\n$GNHDT,3\r\n"),
-                FileFormat::Text,
-                &options,
-            ),
-            "1970-01-01T00:00:00.00300Z\tRX\t$GNRMC,1\r\n1970-01-01T00:00:00.00301Z\tRX\t$GNHDT,3\r\n"
+            text(received(3456, b"\n$GNHDT,3\r\n")).0,
+            "1970-01-01T00:00:00.00345Z\tRX\t$GNRMC,1\r\n1970-01-01T00:00:00.00345Z\tRX\t$GNHDT,3\r\n"
         );
+        // A clock set back shows as it is.
         assert_eq!(
-            render(&record(4, Direction::Tx, b"$C\r\n"), FileFormat::Text, &options),
-            "1970-01-01T00:00:00.00400Z\tTX\t$C\r\n"
-        );
-        assert_eq!(
-            render(
-                &record(4, Direction::Rx, b"$A\n$B\r\n"),
-                FileFormat::Both,
-                &NmeaExport { timestamp: false, direction: false },
-            ),
-            "$B\t0x24 0x42 0x0D 0x0A\r\n"
+            text(received(1000, b"$C\r\n")).0,
+            "1970-01-01T00:00:00.00100Z\tRX\t$C\r\n"
         );
     }
 
+    #[test]
+    fn nmea_export_accepts_ais_and_bare_line_feeds() {
+        let mut sentences = NmeaSentences::default();
+        assert_eq!(
+            export(
+                &mut sentences,
+                received(0, b"!AIVDM,1*24\r\n$A\n"),
+                FileFormat::Text,
+                DATA
+            ),
+            ("!AIVDM,1*24\r\n$A\r\n".into(), 0)
+        );
+        // Hexadecimal keeps the line ending that was on the line.
+        assert_eq!(
+            export(&mut sentences, received(0, b"$A\n$B\r\n"), FileFormat::Both, DATA).0,
+            "$A\t0x24 0x41 0x0A\r\n$B\t0x24 0x42 0x0D 0x0A\r\n"
+        );
+    }
+
+    #[test]
+    fn nmea_export_counts_bytes_outside_sentences() {
+        let mut sentences = NmeaSentences::default();
+        let mut text = |record| export(&mut sentences, record, FileFormat::Text, DATA);
+        assert_eq!(text(received(0, b"$A,\xFF1\r\n")), (String::new(), 7));
+        assert_eq!(text(received(0, b"$A\rB\r\n")), (String::new(), 6));
+        assert_eq!(text(received(0, b"$A,$B\r\n")), ("$B\r\n".into(), 3));
+        let long = [b"$".as_slice(), &[b'A'; MAX_SENTENCE], b"\r\n"].concat();
+        assert_eq!(text(received(0, &long)), (String::new(), long.len() as u64));
+    }
+
+    #[test]
+    fn nmea_sentence_is_not_joined_across_dropped_records() {
+        let mut sentences = NmeaSentences::default();
+        let mut text = |record| export(&mut sentences, record, FileFormat::Text, DATA);
+        text(received(0, b"$GPGGA,48"));
+        text(sent(0, b"$GPHDT,"));
+        let resumed = Record {
+            gap: true,
+            ..received(0, b"0.5*11\r\n$OK\r\n")
+        };
+        assert_eq!(text(resumed), ("$OK\r\n".into(), 17));
+        // The other direction lost nothing.
+        assert_eq!(text(sent(0, b"1\r\n")).0, "$GPHDT,1\r\n");
+    }
+
+    #[test]
+    fn full_queue_marks_the_gap_for_the_next_record() {
+        let capture = Capture::start(CaptureRequest {
+            direction: Direction::Both,
+            seconds: 30,
+            path: None,
+            format: FileFormat::Hex,
+            nmea: Some(ALL),
+            preview: false,
+            edge_id: None,
+        })
+        .unwrap();
+        // The worker cannot get past the first sentence while the output is locked.
+        let output = capture.output.lock();
+        capture.record(Direction::Rx, b"$FIRST\r\n");
+        while capture.dropped.load(Relaxed) == 0 {
+            capture.record(Direction::Rx, b"$LOST,");
+        }
+        drop(output);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(Instant::now() < deadline);
+            let dropped = capture.dropped.load(Relaxed);
+            capture.record(Direction::Rx, b"1\r\n$LAST\r\n");
+            if capture.dropped.load(Relaxed) == dropped {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        while capture.output.lock().records.len() < 2 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let status = capture.status(true);
+        let sentences: Vec<_> = status.records.iter().map(|r| r.bytes.as_slice()).collect();
+        assert_eq!(sentences, [b"$FIRST\r\n".as_slice(), b"$LAST\r\n"]);
+        assert!(status.discarded > 0);
+    }
 }

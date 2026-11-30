@@ -112,22 +112,7 @@ function TrafficEdgeImpl(props: EdgeProps<TrafficEdgeType>) {
               <>
                 <span style={{ color }}>{reversed ? "←" : "→"} {formatRate(fwd)}</span>
                 {back > 0 && <span className="ml-1.5 text-ink-300">{reversed ? "→" : "←"} {formatRate(back)}</span>}
-                {menu && createPortal(
-        <div className="fixed inset-0 z-[100]" onPointerDown={() => setMenu(undefined)}
-          onContextMenu={(event) => { event.preventDefault(); setMenu(undefined); }}
-          onKeyDown={(event) => { if (event.key === "Escape") setMenu(undefined); }}>
-          <div className="absolute w-64 rounded-lg border border-ink-600 bg-ink-900 p-1 shadow-lg"
-            style={{ left: menu.x, top: menu.y }} onPointerDown={(event) => event.stopPropagation()}>
-            <button autoFocus className="btn-ghost w-full justify-start" onClick={() => void open(false)}>
-              {t("trace.interactive")}…
-            </button>
-            <button className="btn-ghost w-full justify-start" onClick={() => void open(true)}>
-              {t("trace.file")}…
-            </button>
-            {error && <p role="alert" className="p-2 text-xs text-rose-400">{error}</p>}
-          </div>
-        </div>, document.body)}
-    </>
+              </>
             )}
             {pending && <span className="ml-2 text-amber-400">{t("trace.pending")}</span>}
             {recording && <span className="ml-2 text-rose-400">● REC {traceTime(status.remainingSeconds)}</span>}

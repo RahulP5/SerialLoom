@@ -218,6 +218,7 @@ pub async fn open_trace_window(
     target: String,
     forward_rx: bool,
     file_mode: bool,
+    edge_id: Option<String>,
 ) -> CmdResult<()> {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -231,7 +232,7 @@ pub async fn open_trace_window(
 
     let options = serde_json::json!({
         "id": id, "index": index, "source": source, "target": target,
-        "forwardRx": forward_rx, "fileMode": file_mode,
+        "forwardRx": forward_rx, "fileMode": file_mode, "edgeId": edge_id,
     });
     let parent = app
         .get_webview_window("main")

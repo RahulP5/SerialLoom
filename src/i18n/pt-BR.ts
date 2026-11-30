@@ -76,6 +76,7 @@ export const ptBR: Messages = {
   "trace.space": "Espaço em disco insuficiente",
   "trace.size": "Limite de tamanho atingido",
   "trace.writeError": "Falha ao gravar captura",
+  "trace.content": "Conteúdo do arquivo",
   "trace.utc": "Hora UTC",
   "trace.delta": "Δ tempo",
   "trace.bytes": "Bytes",

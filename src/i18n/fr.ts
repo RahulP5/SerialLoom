@@ -76,6 +76,7 @@ export const fr = {
   "trace.space": "Capture arrêtée : espace disque insuffisant",
   "trace.size": "Taille maximale de la capture atteinte",
   "trace.writeError": "Échec de l’écriture de la capture",
+  "trace.content": "Contenu de la trace",
   "trace.utc": "Heure UTC",
   "trace.delta": "Δ temps",
   "trace.bytes": "Octets",

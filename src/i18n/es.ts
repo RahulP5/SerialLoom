@@ -76,6 +76,7 @@ export const es: Messages = {
   "trace.space": "Espacio en disco insuficiente",
   "trace.size": "Límite de tamaño alcanzado",
   "trace.writeError": "Error al escribir la captura",
+  "trace.content": "Contenido del archivo",
   "trace.utc": "Hora UTC",
   "trace.delta": "Δ tiempo",
   "trace.bytes": "Bytes",

@@ -76,6 +76,7 @@ export const zhCN: Messages = {
   "trace.space": "磁盘可用空间不足",
   "trace.size": "已达到文件大小上限",
   "trace.writeError": "写入捕获文件失败",
+  "trace.content": "文件内容",
   "trace.utc": "UTC 时间",
   "trace.delta": "时间差",
   "trace.bytes": "字节",

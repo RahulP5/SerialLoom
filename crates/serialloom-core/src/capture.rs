@@ -42,6 +42,17 @@ pub struct CaptureRequest {
     pub path: Option<PathBuf>,
     #[serde(default)]
     pub format: FileFormat,
+    #[serde(default)]
+    pub nmea: Option<NmeaExport>,
+    #[serde(default)]
+    pub preview: bool,
+    pub edge_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct NmeaExport {
+    pub timestamp: bool,
+    pub direction: bool,
 }
 
 impl CaptureRequest {
@@ -72,6 +83,7 @@ pub struct CaptureStatus {
     running: bool,
     pending: bool,
     is_file: bool,
+    edge_id: Option<String>,
     remaining_seconds: u64,
     dropped: u64,
     reason: Option<&'static str>,
@@ -111,6 +123,7 @@ pub(crate) struct Capture {
     stop: Arc<AtomicBool>,
     dropped: AtomicU64,
     is_file: bool,
+    edge_id: Option<String>,
     output: Arc<Mutex<Output>>,
     queue: SyncSender<Record>,
 }
@@ -121,6 +134,7 @@ pub(crate) fn status(capture: Option<&Capture>, include_records: bool) -> Captur
             running: false,
             pending: false,
             is_file: false,
+            edge_id: None,
             remaining_seconds: 0,
             dropped: 0,
             reason: None,
@@ -137,6 +151,7 @@ pub(crate) fn pending_status(request: Option<&Result<CaptureRequest, String>>) -
         Some(Ok(request)) => {
             state.pending = true;
             state.is_file = request.path.is_some();
+            state.edge_id = request.edge_id.clone();
             state.remaining_seconds = request.seconds;
         }
         Some(Err(error)) => {
@@ -156,6 +171,9 @@ impl Capture {
             seconds,
             path,
             format,
+            nmea,
+            preview,
+            edge_id,
         } = request;
         let mut file = path.map(open_capture).transpose()?;
         let is_file = file.is_some();
@@ -170,6 +188,7 @@ impl Capture {
             .name("serialloom-capture".into())
             .spawn(move || {
                 let mut file_bytes = 0;
+                let mut sentences = NmeaSentences::default();
                 let end = loop {
                     if worker_stop.load(Relaxed) {
                         break ("stopped", None);
@@ -189,8 +208,19 @@ impl Capture {
                     if worker_stop.load(Relaxed) {
                         break ("stopped", None);
                     }
+                    let records = if nmea.is_some() {
+                        sentences.split(&record)
+                    } else {
+                        vec![record]
+                    };
                     if let Some((file, directory)) = &mut file {
-                        let line = format_record(&record, format);
+                        let line: String = records.iter().map(|record| match &nmea {
+                            Some(options) => format_nmea(record, format, options),
+                            None => format_record(record, format),
+                        }).collect();
+                        if line.is_empty() {
+                            continue;
+                        }
                         let size = line.len() as u64;
                         if file_bytes + size > FILE_LIMIT {
                             break ("size", None);
@@ -210,26 +240,29 @@ impl Capture {
                             break ("write", Some(error.to_string()));
                         }
                         file_bytes += size;
-                    } else {
+                    }
+                    if !is_file || preview {
                         let mut output = worker_output.lock();
-                        while output.records.len() >= WINDOW_LINES
-                            || output.bytes + record.bytes.len() > WINDOW_BYTES
-                        {
-                            let Some(oldest) = output.records.pop_front() else {
-                                break;
-                            };
-                            output.bytes -= oldest.bytes.len();
+                        for record in records {
+                            while output.records.len() >= WINDOW_LINES
+                                || output.bytes + record.bytes.len() > WINDOW_BYTES
+                            {
+                                let Some(oldest) = output.records.pop_front() else {
+                                    break;
+                                };
+                                output.bytes -= oldest.bytes.len();
+                            }
+                            output.bytes += record.bytes.len();
+                            output.sequence += 1;
+                            let sequence = output.sequence;
+                            output.records.push_back(CaptureRecord {
+                                sequence,
+                                timestamp: if nmea.is_some() { nmea_timestamp(record.time) } else { timestamp(record.time) },
+                                elapsed_ms: record.elapsed_ms,
+                                direction: record.direction,
+                                bytes: record.bytes,
+                            });
                         }
-                        output.bytes += record.bytes.len();
-                        output.sequence += 1;
-                        let sequence = output.sequence;
-                        output.records.push_back(CaptureRecord {
-                            sequence,
-                            timestamp: timestamp(record.time),
-                            elapsed_ms: record.elapsed_ms,
-                            direction: record.direction,
-                            bytes: record.bytes,
-                        });
                     }
                 };
                 drop(file);
@@ -243,6 +276,7 @@ impl Capture {
             stop,
             dropped: AtomicU64::new(0),
             is_file,
+            edge_id,
             output,
             queue,
         })
@@ -288,6 +322,7 @@ impl Capture {
             running: reason.is_none(),
             pending: false,
             is_file: self.is_file,
+            edge_id: self.edge_id.clone(),
             remaining_seconds: if reason.is_none() {
                 self.deadline
                     .saturating_duration_since(Instant::now())
@@ -316,6 +351,92 @@ impl Drop for Capture {
 
 fn timestamp(time: SystemTime) -> String {
     DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn nmea_timestamp(time: SystemTime) -> String {
+    let mut stamp = DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Micros, true);
+    // One digit before the UTC designator is below the display resolution.
+    stamp.remove(stamp.len() - 2);
+    stamp
+}
+
+#[derive(Default)]
+struct NmeaSentences {
+    rx: Vec<u8>,
+    tx: Vec<u8>,
+    last_timestamp: Option<SystemTime>,
+}
+
+impl NmeaSentences {
+    fn split(&mut self, record: &Record) -> Vec<Record> {
+        let sentence = match record.direction {
+            Direction::Rx => &mut self.rx,
+            Direction::Tx => &mut self.tx,
+            Direction::Both => return Vec::new(),
+        };
+        let nanos = DateTime::<Utc>::from(record.time).timestamp_subsec_nanos();
+        let block_time = record.time - Duration::from_nanos(u64::from(nanos % 1_000_000));
+        let mut output = Vec::new();
+        for &byte in &record.bytes {
+            if byte == b'$' {
+                sentence.clear();
+                sentence.push(byte);
+                continue;
+            }
+            if sentence.is_empty() {
+                continue;
+            }
+            match byte {
+                b'\n' if sentence.ends_with(b"\r") => {
+                    sentence.push(byte);
+                    let time = self.last_timestamp.map_or(block_time, |previous| {
+                        block_time.max(previous + Duration::from_micros(10))
+                    });
+                    self.last_timestamp = Some(time);
+                    output.push(Record {
+                        time,
+                        elapsed_ms: record.elapsed_ms,
+                        direction: record.direction,
+                        bytes: std::mem::take(sentence),
+                    });
+                }
+                b'\r' | 32..=126 if sentence.len() < 1024 && !sentence.ends_with(b"\r") => {
+                    sentence.push(byte);
+                }
+                _ => sentence.clear(),
+            }
+        }
+        output
+    }
+}
+
+fn format_nmea(record: &Record, format: FileFormat, options: &NmeaExport) -> String {
+    use std::fmt::Write as _;
+
+    let mut output = String::new();
+    if options.timestamp {
+        let _ = write!(output, "{}\t", nmea_timestamp(record.time));
+    }
+    if options.direction {
+        output.push_str(if record.direction == Direction::Rx { "RX\t" } else { "TX\t" });
+    }
+    if matches!(format, FileFormat::Text | FileFormat::Both) {
+        let text = &record.bytes[..record.bytes.len() - 2];
+        output.push_str(std::str::from_utf8(text).expect("printable ASCII"));
+    }
+    if matches!(format, FileFormat::Both) {
+        output.push('\t');
+    }
+    if matches!(format, FileFormat::Hex | FileFormat::Both) {
+        for (index, byte) in record.bytes.iter().enumerate() {
+            if index != 0 {
+                output.push(' ');
+            }
+            let _ = write!(output, "0x{byte:02X}");
+        }
+    }
+    output.push_str("\r\n");
+    output
 }
 
 fn format_record(record: &Record, format: FileFormat) -> String {
@@ -426,7 +547,10 @@ mod tests {
                 direction: Direction::Both,
                 seconds: 601,
                 path: None,
-                format: FileFormat::Hex
+                format: FileFormat::Hex,
+                nmea: None,
+                preview: false,
+                edge_id: None,
             })
             .is_err()
         );
@@ -435,6 +559,9 @@ mod tests {
             seconds: 1,
             path: None,
             format: FileFormat::Hex,
+            nmea: None,
+            preview: false,
+            edge_id: None,
         })
         .unwrap();
         capture.record(Direction::Rx, b"ignored");
@@ -472,4 +599,49 @@ mod tests {
             "1970-01-01T00:00:00.127Z\tRX\t3\t\\x00\\xFF\\n\n1970-01-01T00:00:00.127Z\tRX\t3 0x00 0xFF 0x0A\n"
         );
     }
+
+    #[test]
+    fn nmea_export_reassembles_each_direction_and_uses_completion_time() {
+        let mut sentences = NmeaSentences::default();
+        let record = |ms, direction, bytes: &[u8]| Record {
+            time: SystemTime::UNIX_EPOCH + Duration::from_millis(ms),
+            elapsed_ms: ms,
+            direction,
+            bytes: bytes.to_vec(),
+        };
+        let mut render = |record: &Record, format, options: &NmeaExport| -> String {
+            sentences.split(record).iter().map(|record| format_nmea(record, format, options)).collect()
+        };
+        let options = NmeaExport { timestamp: true, direction: true };
+        assert!(render(
+            &record(1, Direction::Rx, b"noise$GNRMC,1\r"),
+            FileFormat::Text,
+            &options,
+        ).is_empty());
+        assert_eq!(
+            render(&record(2, Direction::Tx, b"$GNHDT,2\r\n"), FileFormat::Text, &options),
+            "1970-01-01T00:00:00.00200Z\tTX\t$GNHDT,2\r\n"
+        );
+        assert_eq!(
+            render(
+                &record(3, Direction::Rx, b"\n$GNHDT,3\r\n"),
+                FileFormat::Text,
+                &options,
+            ),
+            "1970-01-01T00:00:00.00300Z\tRX\t$GNRMC,1\r\n1970-01-01T00:00:00.00301Z\tRX\t$GNHDT,3\r\n"
+        );
+        assert_eq!(
+            render(&record(4, Direction::Tx, b"$C\r\n"), FileFormat::Text, &options),
+            "1970-01-01T00:00:00.00400Z\tTX\t$C\r\n"
+        );
+        assert_eq!(
+            render(
+                &record(4, Direction::Rx, b"$A\n$B\r\n"),
+                FileFormat::Both,
+                &NmeaExport { timestamp: false, direction: false },
+            ),
+            "$B\t0x24 0x42 0x0D 0x0A\r\n"
+        );
+    }
+
 }

@@ -76,6 +76,7 @@ export const ja: Messages = {
   "trace.space": "ディスクの空き容量が不足しています",
   "trace.size": "ファイルサイズの上限に達しました",
   "trace.writeError": "キャプチャの書き込みに失敗しました",
+  "trace.content": "ファイルの内容",
   "trace.utc": "UTC 時刻",
   "trace.delta": "時間差",
   "trace.bytes": "バイト",

@@ -25,8 +25,10 @@ function TrafficEdgeImpl(props: EdgeProps<TrafficEdgeType>) {
   const [menu, setMenu] = useState<{ x: number; y: number }>();
   const [status, setStatus] = useState<TraceStatus>();
   const [error, setError] = useState("");
-  const pending = status?.pending === true;
-  const recording = status?.running === true;
+  // The TCP edge and hub edge can share the same capture endpoint.
+  const ownsStatus = id === (status?.edgeId ?? `e:${hubId}:${index}`);
+  const pending = ownsStatus && status?.pending === true;
+  const recording = ownsStatus && status?.running === true;
 
   useEffect(() => {
     if (!inTauri || hubId === undefined || index === undefined) return;
@@ -64,7 +66,7 @@ function TrafficEdgeImpl(props: EdgeProps<TrafficEdgeType>) {
   const open = async (fileMode: boolean) => {
     if (!trace) return;
     try {
-      await openTrace(trace, fileMode);
+      await openTrace(trace, fileMode, id);
       setMenu(undefined);
     } catch (failure) {
       setError(String(failure));
@@ -99,7 +101,7 @@ function TrafficEdgeImpl(props: EdgeProps<TrafficEdgeType>) {
       )}
       {trace && inTauri && <path d={path} fill="none" stroke="transparent" strokeWidth={18}
         pointerEvents="stroke" onContextMenu={showMenu} />}
-      {(data?.label || active || recording || pending || status?.reason === "space") && (
+      {(data?.label || active || recording || pending || ownsStatus && status?.reason === "space") && (
         <EdgeLabelRenderer>
           <div
             className={`absolute rounded-md border border-ink-700 bg-ink-900/90 px-1.5 py-0.5 font-mono text-[10px] text-ink-200 ${trace && inTauri ? "pointer-events-auto nopan nodrag" : "pointer-events-none"}`}
@@ -129,7 +131,7 @@ function TrafficEdgeImpl(props: EdgeProps<TrafficEdgeType>) {
             )}
             {pending && <span className="ml-2 text-amber-400">{t("trace.pending")}</span>}
             {recording && <span className="ml-2 text-rose-400">● REC {traceTime(status.remainingSeconds)}</span>}
-            {status?.reason === "space" && <span className="ml-2 text-amber-400">{t("trace.space")}</span>}
+            {ownsStatus && status?.reason === "space" && <span className="ml-2 text-amber-400">{t("trace.space")}</span>}
           </div>
         </EdgeLabelRenderer>
       )}

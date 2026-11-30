@@ -76,6 +76,7 @@ export const ko: Messages = {
   "trace.space": "디스크 여유 공간이 부족합니다",
   "trace.size": "파일 크기 한도에 도달했습니다",
   "trace.writeError": "캡처 쓰기 실패",
+  "trace.content": "파일 내용",
   "trace.utc": "UTC 시간",
   "trace.delta": "시간 차이",
   "trace.bytes": "바이트",

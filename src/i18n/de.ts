@@ -340,6 +340,7 @@ export const de: Messages = {
   "editor.virtualNote":
     "Andere Programme öffnen diesen Port über seinen Namen und wählen ihre eigene Baudrate. Virtuelle Ports akzeptieren jede Einstellung.",
   "editor.baud": "{baud} Baud",
+  "editor.customBaud": "Benutzerdefiniert…",
   "editor.bits": "{bits} Bit",
   "editor.noParity": "Keine Parität",
   "editor.even": "Gerade",

@@ -334,6 +334,7 @@ export const ptBR: Messages = {
   "editor.virtualNote":
     "Outros programas abrem esta porta pelo nome e escolhem a própria taxa de transmissão. Portas virtuais aceitam qualquer configuração.",
   "editor.baud": "{baud} baud",
+  "editor.customBaud": "Personalizada…",
   "editor.bits": "{bits} bits",
   "editor.noParity": "Sem paridade",
   "editor.even": "Par",

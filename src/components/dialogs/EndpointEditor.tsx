@@ -337,6 +337,18 @@ function BaudRateInput({ value, onChange }: { value: number; onChange: (baud: nu
   const t = useT();
   const [custom, setCustom] = useState(() => !BAUDS.includes(value));
   const [text, setText] = useState(String(value));
+  // The rate this picker last showed or sent. Any other value came from outside,
+  // e.g. the row below moving up when a hub wizard row is removed: show it afresh.
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    setShown(value);
+    setCustom(!BAUDS.includes(value));
+    setText(String(value));
+  }
+  const send = (baud: number) => {
+    setShown(baud);
+    onChange(baud);
+  };
   return (
     <>
       <select
@@ -348,7 +360,7 @@ function BaudRateInput({ value, onChange }: { value: number; onChange: (baud: nu
             setText(String(value));
           } else {
             setCustom(false);
-            onChange(Number(e.target.value));
+            send(Number(e.target.value));
           }
         }}
       >
@@ -371,7 +383,7 @@ function BaudRateInput({ value, onChange }: { value: number; onChange: (baud: nu
           onChange={(e) => {
             setText(e.target.value);
             const baud = Number(e.target.value);
-            if (Number.isInteger(baud) && baud >= 1 && baud <= MAX_BAUD) onChange(baud);
+            if (Number.isInteger(baud) && baud >= 1 && baud <= MAX_BAUD) send(baud);
           }}
           // An invalid entry falls back to the last accepted rate.
           onBlur={() => setText(String(value))}

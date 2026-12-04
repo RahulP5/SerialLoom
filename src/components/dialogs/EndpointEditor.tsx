@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { inTauri } from "../../lib/api";
 import { Trash } from "lucide-react";
@@ -9,7 +10,11 @@ import {
 } from "../../lib/types";
 import { useT, type MessageKey } from "../../i18n";
 
-const BAUDS = [300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+const BAUDS = [
+  300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 1500000, 2000000,
+];
+// Matches the limit checked by the engine and by topology backup import.
+const MAX_BAUD = 12_000_000;
 
 type Kind = Exclude<EndpointRequest["kind"], "replay"> | SourceFormat;
 
@@ -327,6 +332,55 @@ function ReplaySettingsRow({ value, onChange }: {
   );
 }
 
+/** Baud rate picker: common rates in a list, plus a field for any other rate. */
+function BaudRateInput({ value, onChange }: { value: number; onChange: (baud: number) => void }) {
+  const t = useT();
+  const [custom, setCustom] = useState(() => !BAUDS.includes(value));
+  const [text, setText] = useState(String(value));
+  return (
+    <>
+      <select
+        className="input w-auto"
+        value={custom ? "custom" : value}
+        onChange={(e) => {
+          if (e.target.value === "custom") {
+            setCustom(true);
+            setText(String(value));
+          } else {
+            setCustom(false);
+            onChange(Number(e.target.value));
+          }
+        }}
+      >
+        {BAUDS.map((b) => (
+          <option key={b} value={b}>
+            {t("editor.baud", { baud: b })}
+          </option>
+        ))}
+        <option value="custom">{t("editor.customBaud")}</option>
+      </select>
+      {custom && (
+        <input
+          type="number"
+          className="input w-28"
+          min={1}
+          max={MAX_BAUD}
+          step={1}
+          aria-label={t("editor.customBaud")}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            const baud = Number(e.target.value);
+            if (Number.isInteger(baud) && baud >= 1 && baud <= MAX_BAUD) onChange(baud);
+          }}
+          // An invalid entry falls back to the last accepted rate.
+          onBlur={() => setText(String(value))}
+        />
+      )}
+    </>
+  );
+}
+
 function SerialSettingsRow({
   value,
   onChange,
@@ -341,13 +395,7 @@ function SerialSettingsRow({
   return (
     <div className={indent ? "mt-2 pl-22" : "mt-2"}>
       <div className="flex flex-wrap gap-1.5">
-        <select className="input w-auto" value={value.baudRate} onChange={(e) => set("baudRate", Number(e.target.value))}>
-          {(BAUDS.includes(value.baudRate) ? BAUDS : [...BAUDS, value.baudRate]).map((b) => (
-            <option key={b} value={b}>
-              {t("editor.baud", { baud: b })}
-            </option>
-          ))}
-        </select>
+        <BaudRateInput value={value.baudRate} onChange={(baud) => set("baudRate", baud)} />
         <select className="input w-auto" value={value.dataBits} onChange={(e) => set("dataBits", Number(e.target.value))}>
           {[8, 7, 6, 5].map((b) => (
             <option key={b} value={b}>

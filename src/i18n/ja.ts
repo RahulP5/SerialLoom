@@ -332,6 +332,7 @@ export const ja: Messages = {
   "editor.hostPort": "ホスト:ポート",
   "editor.virtualNote": "他のプログラムは名前でこのポートを開き、ボーレートを自分で選びます。仮想ポートはどの設定も受け付けます。",
   "editor.baud": "{baud} bps",
+  "editor.customBaud": "カスタム…",
   "editor.bits": "{bits} ビット",
   "editor.noParity": "パリティなし",
   "editor.even": "偶数",

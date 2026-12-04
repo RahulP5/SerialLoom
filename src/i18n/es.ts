@@ -340,6 +340,7 @@ export const es: Messages = {
   "editor.virtualNote":
     "Otros programas abren este puerto por su nombre y eligen su propia velocidad. Los puertos virtuales aceptan cualquier configuración.",
   "editor.baud": "{baud} baudios",
+  "editor.customBaud": "Personalizada…",
   "editor.bits": "{bits} bits",
   "editor.noParity": "Sin paridad",
   "editor.even": "Par",

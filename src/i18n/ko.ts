@@ -332,6 +332,7 @@ export const ko: Messages = {
   "editor.hostPort": "호스트:포트",
   "editor.virtualNote": "다른 프로그램은 이름으로 이 포트를 열고 보드레이트를 직접 고릅니다. 가상 포트는 어떤 설정이든 받아들입니다.",
   "editor.baud": "{baud} bps",
+  "editor.customBaud": "사용자 지정…",
   "editor.bits": "{bits}비트",
   "editor.noParity": "패리티 없음",
   "editor.even": "짝수",

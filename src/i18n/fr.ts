@@ -333,6 +333,7 @@ export const fr = {
   "editor.hostPort": "hôte:port",
   "editor.virtualNote": "Les autres applications ouvrent ce port par son nom et choisissent leur propre vitesse. Les ports virtuels acceptent n’importe quel réglage.",
   "editor.baud": "{baud} bauds",
+  "editor.customBaud": "Personnalisé…",
   "editor.bits": "{bits} bits",
   "editor.noParity": "Sans parité",
   "editor.even": "Paire",

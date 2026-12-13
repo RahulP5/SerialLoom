@@ -850,6 +850,69 @@ fn idle_lines(endpoint: &EndpointSpec) -> ControlLines {
     }
 }
 
+/// A serial port's reads and writes go through one synchronous handle, and
+/// Windows makes one call on it at a time. A reader that reads again at
+/// once can keep a waiting write out for seconds, so each write asks for a
+/// turn and the reader steps aside after its current read.
+#[derive(Default)]
+struct Turns {
+    state: Mutex<TurnState>,
+    finished: Condvar,
+}
+
+#[derive(Default)]
+struct TurnState {
+    /// Writes waiting for their call or making it.
+    writing: usize,
+    /// Writes finished so far.
+    finished: u64,
+}
+
+impl Turns {
+    /// For the writer: makes `call` in a turn.
+    fn write<T>(&self, call: impl FnOnce() -> T) -> T {
+        struct Turn<'a>(&'a Turns);
+        impl Drop for Turn<'_> {
+            fn drop(&mut self) {
+                let mut state = self.0.state.lock();
+                state.writing -= 1;
+                state.finished += 1;
+                self.0.finished.notify_all();
+            }
+        }
+        self.state.lock().writing += 1;
+        let _turn = Turn(self);
+        call()
+    }
+
+    /// For the reader, before each read: lets a waiting write go first. It
+    /// waits for one write, not for every write after it, so a busy writer
+    /// cannot keep the reads out either.
+    fn let_write_go(&self) {
+        let mut state = self.state.lock();
+        let seen = state.finished;
+        while state.writing > 0 && state.finished == seen {
+            self.finished.wait(&mut state);
+        }
+    }
+}
+
+/// The writing side of a serial port: each write takes its turn.
+struct SerialWriter {
+    port: Box<dyn serialport::SerialPort>,
+    turns: Arc<Turns>,
+}
+
+impl Write for SerialWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.turns.write(|| self.port.write(data))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.turns.write(|| self.port.flush())
+    }
+}
+
 fn open_serial(port: &str, s: &SerialSettings) -> serialport::Result<Box<dyn serialport::SerialPort>> {
     use serialport::{DataBits, FlowControl as F, Parity as P, StopBits as S};
     serialport::new(port, s.baud_rate)
@@ -890,8 +953,15 @@ fn serial_loop(idx: usize, port: &str, settings: &SerialSettings, sh: &Shared) {
                 continue;
             }
         };
+        let turns = Arc::new(Turns::default());
         match reader.try_clone() {
-            Ok(writer) => sh.attach(idx, Writer::Stream(Box::new(writer))),
+            Ok(port) => sh.attach(
+                idx,
+                Writer::Stream(Box::new(SerialWriter {
+                    port,
+                    turns: Arc::clone(&turns),
+                })),
+            ),
             Err(e) => {
                 counters.set_error(format!("cannot share {port}: {e}"));
                 sh.sleep(RETRY_DELAY);
@@ -907,6 +977,7 @@ fn serial_loop(idx: usize, port: &str, settings: &SerialSettings, sh: &Shared) {
         let mut lines = set_lines(&mut reader, idle, sh.open_lines(idx), counters);
 
         while !sh.stopped() {
+            turns.let_write_go();
             lines = sh.follow_lines(idx, &mut reader, lines);
             match reader.read(&mut buf) {
                 Ok(0) => std::thread::sleep(Duration::from_millis(1)),
@@ -1926,5 +1997,75 @@ mod tests {
         assert_eq!(m.since(0).len(), MONITOR_PAGE);
         let last = m.next_seq;
         assert!(m.since(last).is_empty());
+    }
+
+    /// A write that holds its turn until `release` gets a message.
+    fn held_write(turns: &Arc<Turns>) -> std::sync::mpsc::Sender<()> {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let turns = Arc::clone(turns);
+        std::thread::spawn(move || turns.write(|| held.recv().ok()));
+        release
+    }
+
+    fn writing(turns: &Turns) -> usize {
+        turns.state.lock().writing
+    }
+
+    /// A reader that steps aside for writes, in a thread; the receiver
+    /// gets a message once it reads again.
+    fn reader(turns: &Arc<Turns>) -> std::sync::mpsc::Receiver<()> {
+        let (done, reads) = std::sync::mpsc::channel();
+        let turns = Arc::clone(turns);
+        std::thread::spawn(move || {
+            turns.let_write_go();
+            let _ = done.send(());
+        });
+        reads
+    }
+
+    /// A serial port's writes waited seconds while its reader read again
+    /// and again on the same handle: a waiting write goes first now.
+    #[test]
+    fn a_waiting_write_goes_before_the_next_read() {
+        let turns = Arc::new(Turns::default());
+        reader(&turns)
+            .recv_timeout(Duration::from_secs(3))
+            .expect("nothing to wait for");
+
+        let release = held_write(&turns);
+        eventually("the write to wait", || writing(&turns) == 1);
+        let reads = reader(&turns);
+        assert!(
+            reads.recv_timeout(Duration::from_millis(100)).is_err(),
+            "read before the write"
+        );
+        release.send(()).unwrap();
+        reads
+            .recv_timeout(Duration::from_secs(3))
+            .expect("reads go on after the write");
+        eventually("the turn to end", || writing(&turns) == 0);
+    }
+
+    /// The reader steps aside for one write at a time, so a writer that
+    /// never stops cannot keep it out.
+    #[test]
+    fn the_reader_waits_for_one_write_only() {
+        let turns = Arc::new(Turns::default());
+        let first = held_write(&turns);
+        eventually("the first write to wait", || writing(&turns) == 1);
+        let reads = reader(&turns);
+        assert!(
+            reads.recv_timeout(Duration::from_millis(100)).is_err(),
+            "read before the write"
+        );
+        let second = held_write(&turns);
+        eventually("the second write to wait", || writing(&turns) == 2);
+        first.send(()).unwrap();
+        reads
+            .recv_timeout(Duration::from_secs(3))
+            .expect("reads go on while the second write waits");
+        assert_eq!(writing(&turns), 1);
+        second.send(()).unwrap();
+        eventually("the turns to end", || writing(&turns) == 0);
     }
 }

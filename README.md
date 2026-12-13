@@ -103,10 +103,12 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit togethe
 
 ## Roadmap
 
-- Run the routing engine as a Windows service, so connections keep working while the window is closed
-- Pass baud rate and modem lines through end to end (RFC 2217 for TCP)
+- Run the routing engine as a Windows service, so connections also work before anyone signs in to Windows
+- Pass a program's baud rate on to the real port, and modem lines over TCP (RFC 2217). A program's RTS and DTR already reach real serial ports (0.5.1).
+- SerialLoom's own port driver ([docs/DRIVER.md](docs/DRIVER.md)) once Microsoft signs it. It handles the serial calls itself, without the [limitations](docs/USB_PORTS.md#limitations) of Windows' USB serial driver, such as a program's RTS reaching SerialLoom only with its DTR.
 - Per-port settings in the UI
-- Linux support using pseudo-terminals
+
+SerialLoom is for Windows only: Linux and macOS are not planned ([#27](https://github.com/RahulP5/SerialLoom/issues/27)).
 
 ## Feedback
 

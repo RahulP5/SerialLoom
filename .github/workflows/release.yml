@@ -42,40 +42,29 @@ jobs:
           releaseBody: |
             **Virtual COM port manager for Windows** - create, pair, split, join and bridge serial ports with a live visual editor.
 
-            ### What's new in 0.5.0
-            Most of this release comes from @eld400 (#18, #19). Thank you!
+            ### What's new in 0.5.1
+            Thanks to @ntamas (#23) and @eld400 (#20) for their code, and to @iz3atx for the suggestion (#26)!
 
-            #### New: GPS simulator
-            SerialLoom can now stand in for a GPS receiver, so you can test navigation and tracking software without hardware. When you create a connection or add an endpoint, choose **NMEA 0183 simulator** or **NMEA 2000 simulator**:
-            - **NMEA 0183:** choose which sentences to send: `RMC`, `GGA`, `GLL`, `GSA`, `GSV` (satellites in view), `VTG`, `ZDA` and `HDT`, with the `GP` or `GN` talker ID and the current UTC time. **NMEA 2000** sends Actisense-format PGNs 126992 (time), 129025 (position), 129026 (course and speed), 129539 (DOPs) and 127250 (heading).
-            - **Moving or fixed:** a moving receiver follows its course and speed from the start position; a fixed one stays put. Optional position noise makes the fix wander like a real receiver.
-            - **Fix quality:** GPS, DGPS, RTK fixed or float, estimated, or no fix (to test how your software handles a lost signal), with satellites used, HDOP, VDOP, PDOP, altitude and magnetic variation.
-            - **Change it while it runs:** select the connection, edit the values in the GPS panel and click *Apply*. Course, speed, fix, sentences and the rest change at once, and the receiver carries on from where it is. Automation can do the same with `updateSimulator`.
-            - By default it starts at the Eiffel Tower and heads east at 5 knots, sending RMC, GGA and VTG once per second, as before.
-            - Send it to a virtual COM port for programs that read a serial GPS, or to UDP or TCP for programs that listen on the network.
+            #### New: RTS and DTR to the device
+            A program on a virtual port can now key a radio's PTT or reset a microcontroller through a split. Select the connection: in the inspector, each virtual port has **Pass to COMx: RTS DTR**. Turn on the lines that program should control on the real port. Both start off, because many programs raise both lines when they open a port.
+            - Changes reach the real port within about 30 ms and in order, so short pulses such as a reset are not lost. An Arduino resets when its program raises DTR, and an avrdude upload through a split works.
+            - A line that two programs pass on is on while either has it on. It goes off again when the program closes its port or the connection stops, so a radio does not stay keyed.
+            - Automation: `"lines"` on virtual ports in hub requests, and the new `setControlLines` command.
+            - Windows tells SerialLoom about a program's RTS change only with that program's next DTR or port settings change, so a program that switches only RTS does not key the device. DTR always works: where a program offers both for PTT, choose DTR. See [the limitations](https://github.com/RahulP5/SerialLoom/blob/main/docs/USB_PORTS.md#limitations).
 
-            #### New: UDP
-            Connections can now send and receive **UDP** datagrams, the way many navigation and logging programs share NMEA data:
-            - Receive only, send only, or both. Data goes out as raw bytes or as one NMEA 0183 sentence per datagram.
-            - Bridge a serial device or a virtual port to UDP, or feed the GPS simulator to a program that listens on UDP.
-            - A UDP endpoint listens on this PC only (`127.0.0.1`) unless you enter another address.
-
-            #### Updating keeps your setup
-            Installing a new version over an older one now updates it in place: your virtual ports keep their COM numbers, and your connections and settings stay. Before, the installer uninstalled the old version first, which removed all virtual ports and could delete the settings. This applies from this update on, including when you update from 0.4.0. If you uninstall SerialLoom but keep its settings and install it again, your virtual ports also get their old COM numbers back, so saved connections keep working.
+            #### Fixed: slow writes to real serial ports
+            Data going to a real serial port could wait up to a few seconds while SerialLoom was reading from the same port, so a device behind a split or bridge seemed to answer late, or a program timed out. Writes now go out within about 25 ms: an echo from an Arduino through a split takes 19 ms.
 
             #### Also new
-            - **Français:** SerialLoom and its installer are now available in French (#18).
-            - **File replay:** play raw bytes, NMEA 0183 sentences or Actisense-format NMEA 2000 records from a file into a connection, at a set byte rate or with the recorded timing, once or in a loop.
-            - **Traffic capture:** right-click a link in the topology for an *Interactive trace* window or *Record to file* (text, hex or both, with UTC timestamps). Captures stop after 10 minutes, cap each file at 128 MB and keep 20 GB free on the disk.
-            - **Back up and restore:** the *Backup* menu at the top right of the topology (*Export JSON*, *Import JSON*) saves and restores your connections, virtual ports and layout.
-            - **Topology:** TCP links are drawn with live throughput, and *Flip horizontally* in the context menu mirrors a connection.
-            - **A slow destination no longer delays the others:** each destination now has its own queue. A program still waits rather than losing data when the other side reads slowly; data from a real serial port or UDP is never held up.
-            - **Settings:** the Save button now stays at the bottom of the page and turns amber while there are unsaved changes.
-            - **Test scripts:** [docs/examples/python](https://github.com/RahulP5/SerialLoom/tree/main/docs/examples/python) has small Python scripts that check a virtual pair and show what arrives from the GPS simulator, over a COM port or UDP.
+            - **Any baud rate on serial ports:** 1,000,000, 1,500,000 and 2,000,000 are in the list, and *Custom…* takes any other rate up to 12,000,000 (#23).
+            - **NMEA 0183 traces:** a traffic trace can show one NMEA 0183 sentence per line (also AIS sentences starting with `!`), *Record to file* shows a live preview, and a REC badge marks the link the capture was started from (#20).
+            - **Fixes:** a trace window reopened during a capture shows all of its settings; a link with live traffic shows one right-click menu, not two; the topology toolbar buttons no longer overlap in a narrow window or with the inspector open.
+            - Updated Tauri and other dependencies.
 
             ### Highlights
             - Virtual COM ports that any program can open, with the COM numbers you choose (e.g. COM20)
             - Virtual null-modem pairs, port splitting and joining, and bridging serial ports to TCP and UDP
+            - Programs on virtual ports can drive a real device's RTS and DTR, for radio PTT and microcontroller resets
             - GPS simulator (NMEA 0183 and NMEA 2000) for testing navigation software without a GPS receiver
             - Live topology canvas with throughput, plus a traffic monitor (ASCII / hex)
             - Ports come back with the same numbers when SerialLoom starts; deleting a port removes it from Windows

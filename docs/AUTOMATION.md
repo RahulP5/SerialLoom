@@ -209,6 +209,7 @@ Good to know:
 - **Line settings:** `baudRate`, `dataBits` (5–8), `parity` (`none`, `odd`, `even`), `stopBits` (`one`, `two`) and `flowControl` (`none`, `software`, `hardware`) apply to the real port and must match the device. Programs on the virtual ports may choose any speed.
 - **The real port must be free:** close it in other programs, and remove any other connection that uses it first. A real port can be in one running connection at a time.
 - **An existing virtual port:** use `{"kind": "virtual", "port": "COM41"}` instead of `newVirtual`.
+- **RTS and DTR to the device:** add `"lines": {"rts": true, "dtr": false}` to a `virtual` or `newVirtual` member to pass that program's RTS (or DTR) on to the real port, for example to key a radio's PTT. Off by default, because many programs raise both lines when they open a port. A line that several members pass on is on while any of them has it on, and goes off when their programs close the port or the connection stops. `setControlLines` changes it on a running connection. A program's RTS has a [limitation](USB_PORTS.md#limitations).
 - **Unplugged devices:** if the device is missing, the connection still starts, reports `cannot open COM6` in `list --json`, and connects by itself when the device comes back.
 - **Undo:** `serialloom-cli delete COM41` removes the connection and the virtual ports it created. The real port is never changed.
 
@@ -248,6 +249,7 @@ Responses look like `{"ok": true, "result": …}` or `{"ok": false, "error": "�
 | `addMember` | `id`, `request` | the connection |
 | `removeMember` | `id`, `index`, `removeVirtualPort` (default true) | the connection |
 | `updateSimulator` | `id`, `index` (0 is the master, then the members), `gps`, `cycleMs`? | the connection |
+| `setControlLines` | `id`, `index` (a virtual port: 0 is the master, then the members), `lines`: `{"rts", "dtr"}` (each true or false) | the connection |
 | `createVirtualPorts` | `names` | the new ports |
 | `renameVirtualPort` | `name`, `newName` | the port |
 | `removeVirtualPort` | `name` | nothing |

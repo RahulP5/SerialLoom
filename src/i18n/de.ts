@@ -316,6 +316,10 @@ export const de: Messages = {
   "inspector.master": "Master",
   "inspector.removeFromHub": "Aus der Verbindung entfernen",
   "inspector.removingEndpoint": "Endpunkt wird entfernt",
+  "inspector.linesTo": "An {ports} weitergeben:",
+  "inspector.linesTip":
+    "Welche Steuerleitungen des Programms an diesem Port {ports} erreichen, etwa um die PTT eines Funkgeräts zu tasten oder einen Mikrocontroller zurückzusetzen. Aus, bis Sie sie einschalten, denn viele Programme setzen beim Öffnen eines Ports beide Leitungen. Eine Leitung, die zwei Programme weitergeben, ist an, solange eines sie gesetzt hat. Der Punkt leuchtet, solange das Programm die Leitung gesetzt hat. Windows meldet eine RTS-Änderung eines Programms erst mit seiner nächsten DTR- oder Port-Einstellungsänderung: Bietet ein Programm beides an, verwenden Sie DTR.",
+  "inspector.linesSaving": "Steuerleitungen werden gespeichert",
   "inspector.dropped": "verworfen",
   "inspector.droppedTip": "Konnte nicht zugestellt werden",
   "inspector.mismatch":

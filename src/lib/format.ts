@@ -55,6 +55,16 @@ export function speedMismatch(endpoints: HubEndpoint[], statuses: EndpointStatus
   return speeds.map((s) => `${s.port} ${s.baud}`).join(", ");
 }
 
+/**
+ * Serial ports that receive endpoint `index`'s data, and so the control lines its program passes on
+ * (same routing as the engine: the master reaches every member, a member the master, a bus everyone).
+ */
+export function lineTargets(kind: HubKind, endpoints: HubEndpoint[], index: number): string[] {
+  return endpoints.flatMap((e, i) =>
+    i !== index && e.spec.kind === "serial" && (kind === "bus" || index === 0 || i === 0) ? [e.spec.port] : [],
+  );
+}
+
 export function endpointSubtitle(e: HubEndpoint, running: boolean, status?: EndpointStatus): string {
   const s = e.spec;
   switch (s.kind) {

@@ -154,7 +154,7 @@ impl Engine {
             .iter()
             .filter(|h| {
                 h.spec.endpoints().any(
-                    |e| matches!(&e.spec, EndpointSpec::Virtual { port } if port.eq_ignore_ascii_case(name)),
+                    |e| matches!(&e.spec, EndpointSpec::Virtual { port, .. } if port.eq_ignore_ascii_case(name)),
                 )
             })
             .map(|h| h.spec.id.clone())
@@ -163,7 +163,7 @@ impl Engine {
             let new = info.name.clone();
             self.mutate_and_restart(&id, |spec| {
                 for e in std::iter::once(&mut spec.master).chain(spec.members.iter_mut()) {
-                    if let EndpointSpec::Virtual { port } = &mut e.spec
+                    if let EndpointSpec::Virtual { port, .. } = &mut e.spec
                         && port.eq_ignore_ascii_case(name)
                     {
                         *port = new.clone();
@@ -438,6 +438,35 @@ impl Engine {
         Ok(view)
     }
 
+    /// Chooses which control lines (RTS, DTR) of the program on a virtual
+    /// port reach the serial ports it sends data to. Saved with the
+    /// connection; a running one takes them on at once. `index` 0 is the
+    /// master, then the members.
+    pub fn set_control_lines(&self, id: &str, index: usize, lines: ControlLines) -> Result<HubView> {
+        let view = {
+            let mut hubs = self.hubs.lock();
+            let idx = position(&hubs, id)?;
+            let entry = &mut hubs[idx];
+            let endpoint = if index == 0 {
+                Some(&mut entry.spec.master)
+            } else {
+                entry.spec.members.get_mut(index - 1)
+            };
+            let Some(EndpointSpec::Virtual { lines: current, .. }) = endpoint.map(|e| &mut e.spec) else {
+                return Err(Error::Invalid(
+                    "only a virtual port passes on a program's control lines".into(),
+                ));
+            };
+            *current = lines;
+            if let Some(runtime) = &entry.runtime {
+                runtime.set_control_lines(index, lines);
+            }
+            entry.view()
+        };
+        self.save();
+        Ok(view)
+    }
+
     pub fn delete_hub(&self, id: &str, remove_virtual_ports: bool) -> Result<()> {
         let entry = {
             let mut hubs = self.hubs.lock();
@@ -518,7 +547,7 @@ impl Engine {
         let wanted: Vec<String> = requests
             .iter()
             .filter_map(|r| match r {
-                EndpointRequest::NewVirtual { name } => Some(name.trim().to_ascii_uppercase()),
+                EndpointRequest::NewVirtual { name, .. } => Some(name.trim().to_ascii_uppercase()),
                 _ => None,
             })
             .collect();
@@ -545,9 +574,10 @@ impl Engine {
                         },
                         false,
                     ),
-                    EndpointRequest::Virtual { port } => (
+                    EndpointRequest::Virtual { port, lines } => (
                         EndpointSpec::Virtual {
                             port: port.trim().to_ascii_uppercase(),
+                            lines,
                         },
                         false,
                     ),
@@ -572,9 +602,9 @@ impl Engine {
                         settings.path = settings.path.trim().into();
                         (EndpointSpec::Replay { settings }, false)
                     }
-                    EndpointRequest::NewVirtual { .. } => {
+                    EndpointRequest::NewVirtual { lines, .. } => {
                         let port = created.next().expect("one port per request").name;
-                        (EndpointSpec::Virtual { port }, true)
+                        (EndpointSpec::Virtual { port, lines }, true)
                     }
                 };
                 HubEndpoint {
@@ -623,7 +653,7 @@ fn ports_of(spec: &HubSpec) -> HashSet<String> {
 
 fn request_port(r: &EndpointRequest) -> Option<String> {
     match r {
-        EndpointRequest::Serial { port, .. } | EndpointRequest::Virtual { port } => {
+        EndpointRequest::Serial { port, .. } | EndpointRequest::Virtual { port, .. } => {
             Some(port.trim().to_ascii_uppercase())
         }
         _ => None,
@@ -645,10 +675,12 @@ fn check_unique_ports(requests: &[EndpointRequest]) -> Result<()> {
     let mut seen = HashSet::new();
     for r in requests {
         let key = match r {
-            EndpointRequest::Serial { port, .. } | EndpointRequest::Virtual { port } => {
+            EndpointRequest::Serial { port, .. } | EndpointRequest::Virtual { port, .. } => {
                 port.trim().to_ascii_uppercase()
             }
-            EndpointRequest::NewVirtual { name } if name.trim() != "COM#" => name.trim().to_ascii_uppercase(),
+            EndpointRequest::NewVirtual { name, .. } if name.trim() != "COM#" => {
+                name.trim().to_ascii_uppercase()
+            }
             EndpointRequest::TcpServer { bind } => format!("tcp-listen:{}", bind.trim()),
             _ => continue,
         };
@@ -667,13 +699,13 @@ fn validate_request(r: &EndpointRequest) -> Result<()> {
             }
             validate_settings(settings)
         }
-        EndpointRequest::Virtual { port } => {
+        EndpointRequest::Virtual { port, .. } => {
             if port.trim().is_empty() {
                 return Err(Error::Invalid("choose a virtual port".into()));
             }
             Ok(())
         }
-        EndpointRequest::NewVirtual { name } => validate_port_name(&name.trim().to_ascii_uppercase()),
+        EndpointRequest::NewVirtual { name, .. } => validate_port_name(&name.trim().to_ascii_uppercase()),
         EndpointRequest::TcpServer { bind } => bind
             .trim()
             .parse::<SocketAddr>()
@@ -731,8 +763,14 @@ mod tests {
                 settings: SerialSettings::default(),
             },
             members: vec![
-                EndpointRequest::NewVirtual { name: "COM20".into() },
-                EndpointRequest::NewVirtual { name: "COM#".into() },
+                EndpointRequest::NewVirtual {
+                    name: "COM20".into(),
+                    lines: ControlLines::OFF,
+                },
+                EndpointRequest::NewVirtual {
+                    name: "COM#".into(),
+                    lines: ControlLines::OFF,
+                },
             ],
             autostart: false,
             start: false,
@@ -810,7 +848,10 @@ mod tests {
         assert_eq!(hub.spec.members.len(), 2);
         assert_eq!(
             hub.spec.members[0].spec,
-            EndpointSpec::Virtual { port: "COM20".into() }
+            EndpointSpec::Virtual {
+                port: "COM20".into(),
+                lines: ControlLines::OFF
+            }
         );
         assert!(hub.spec.members[0].created);
         assert_eq!(e.virtual_ports().unwrap().len(), 2);
@@ -836,8 +877,14 @@ mod tests {
             .create_hub(CreateHubRequest {
                 name: "pair".into(),
                 kind: HubKind::Bridge,
-                master: EndpointRequest::NewVirtual { name: "COM30".into() },
-                members: vec![EndpointRequest::NewVirtual { name: "COM31".into() }],
+                master: EndpointRequest::NewVirtual {
+                    name: "COM30".into(),
+                    lines: ControlLines::OFF,
+                },
+                members: vec![EndpointRequest::NewVirtual {
+                    name: "COM31".into(),
+                    lines: ControlLines::OFF,
+                }],
                 autostart: false,
                 start: true,
             })
@@ -862,8 +909,14 @@ mod tests {
             .create_hub(CreateHubRequest {
                 name: "pair".into(),
                 kind: HubKind::Bridge,
-                master: EndpointRequest::NewVirtual { name: "COM30".into() },
-                members: vec![EndpointRequest::NewVirtual { name: "COM31".into() }],
+                master: EndpointRequest::NewVirtual {
+                    name: "COM30".into(),
+                    lines: ControlLines::OFF,
+                },
+                members: vec![EndpointRequest::NewVirtual {
+                    name: "COM31".into(),
+                    lines: ControlLines::OFF,
+                }],
                 autostart: false,
                 start: false,
             })
@@ -872,7 +925,13 @@ mod tests {
         assert_eq!(info.name, "COM40");
         let spec = &e.hubs()[0].spec;
         assert_eq!(spec.id, hub.spec.id);
-        assert_eq!(spec.master.spec, EndpointSpec::Virtual { port: "COM40".into() });
+        assert_eq!(
+            spec.master.spec,
+            EndpointSpec::Virtual {
+                port: "COM40".into(),
+                lines: ControlLines::OFF
+            }
+        );
         assert!(e.rename_virtual_port("COM40", "COM31").is_err(), "number in use");
     }
 
@@ -903,6 +962,7 @@ mod tests {
         let mut req = split_request();
         req.members[0] = EndpointRequest::NewVirtual {
             name: "COM1 & x".into(),
+            lines: ControlLines::OFF,
         };
         assert!(e.create_hub(req).is_err());
     }
@@ -936,6 +996,60 @@ mod tests {
         }
         let e = Engine::new(Arc::new(DemoDriver::new()), Some(path));
         assert_eq!(e.hubs().len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Issue #26: which control lines a virtual port passes on is chosen
+    /// per port, kept with the connection, and refused for other endpoints.
+    #[test]
+    fn control_lines_are_saved_per_virtual_port() {
+        let dir = std::env::temp_dir().join(format!("serialloom-lines-{}", std::process::id()));
+        let path = dir.join("topology.json");
+        let ptt = ControlLines {
+            rts: true,
+            dtr: false,
+        };
+        let id = {
+            let e = Engine::new(Arc::new(DemoDriver::new()), Some(path.clone()));
+            let mut request = split_request();
+            // Running, without opening a real serial port.
+            request.master = EndpointRequest::TcpServer {
+                bind: "127.0.0.1:0".into(),
+            };
+            request.start = true;
+            request.members[1] = EndpointRequest::NewVirtual {
+                name: "COM#".into(),
+                lines: ControlLines {
+                    rts: false,
+                    dtr: true,
+                },
+            };
+            let hub = e.create_hub(request).unwrap();
+            let id = hub.spec.id;
+            let lines_of = |view: &HubView, i: usize| match &view.spec.members[i].spec {
+                EndpointSpec::Virtual { lines, .. } => *lines,
+                other => panic!("not virtual: {other:?}"),
+            };
+            assert_eq!(
+                lines_of(&e.hubs()[0], 1),
+                ControlLines {
+                    rts: false,
+                    dtr: true
+                }
+            );
+
+            // Changed while running.
+            let view = e.set_control_lines(&id, 1, ptt).unwrap();
+            assert_eq!(lines_of(&view, 0), ptt);
+            assert!(e.set_control_lines(&id, 0, ptt).is_err(), "not a virtual port");
+            assert!(e.set_control_lines(&id, 9, ptt).is_err(), "no such endpoint");
+            assert!(e.set_control_lines("nope", 1, ptt).is_err());
+            id
+        };
+        let e = Engine::new(Arc::new(DemoDriver::new()), Some(path));
+        let spec = &e.hubs()[0].spec;
+        assert_eq!(spec.id, id);
+        assert!(matches!(spec.members[0].spec, EndpointSpec::Virtual { lines, .. } if lines == ptt));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

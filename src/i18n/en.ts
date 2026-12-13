@@ -338,6 +338,10 @@ export const en = {
   "inspector.master": "master",
   "inspector.removeFromHub": "Remove from hub",
   "inspector.removingEndpoint": "Removing endpoint",
+  "inspector.linesTo": "Pass to {ports}:",
+  "inspector.linesTip":
+    "Which control lines of the program on this port reach {ports}, for example to key a radio's PTT or reset a microcontroller. Off until you turn them on, because many programs raise both lines when they open a port. A line two programs pass on is on while either has it on. The dot lights while the program has the line on. Windows reports a program's RTS change only with its next DTR or port settings change: where a program offers both, use DTR.",
+  "inspector.linesSaving": "Saving control lines",
   "inspector.dropped": "dropped",
   "inspector.droppedTip": "Could not be delivered",
   "inspector.mismatch":

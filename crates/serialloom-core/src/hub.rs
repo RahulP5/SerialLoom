@@ -21,8 +21,8 @@ use parking_lot::{Condvar, Mutex};
 use crate::capture::{self, Capture, CaptureAction, CaptureStatus, Direction};
 use crate::driver::{ControlChannel, PortDriver};
 use crate::model::{
-    EndpointSpec, EndpointStatus, FlowControl, HubKind, HubSpec, LineStatus, MonitorRecord, Parity,
-    SerialSettings, StopBits, route_targets,
+    ControlLines, EndpointSpec, EndpointStatus, FlowControl, HubKind, HubSpec, LineStatus, MonitorRecord,
+    Parity, SerialSettings, StopBits, route_targets,
 };
 
 const READ_TIMEOUT: Duration = Duration::from_millis(25);
@@ -36,6 +36,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const MONITOR_MAX_BYTES: usize = 256 * 1024;
 const MONITOR_MAX_RECORDS: usize = 4000;
 const MONITOR_PAGE: usize = 500;
+/// Control line changes a serial port has not made yet. Its thread makes
+/// them within one read timeout; a program toggling faster loses the oldest.
+const LINE_CHANGES_MAX: usize = 64;
 
 /// Where an endpoint's incoming data is written.
 enum Writer {
@@ -104,8 +107,11 @@ impl Counters {
     }
 
     fn warn_full_outbox(&self) {
+        self.warn("output queue full; data is being dropped");
+    }
+
+    fn warn(&self, message: &str) {
         let mut warning = self.warning.lock();
-        let message = "output queue full; data is being dropped";
         if warning.as_deref() != Some(message) {
             tracing::warn!("{message}");
             *warning = Some(message.into());
@@ -209,6 +215,123 @@ impl OutboxState {
     }
 }
 
+/// Sets a serial port's RTS and DTR.
+trait LineOutput {
+    fn set_rts(&mut self, on: bool) -> io::Result<()>;
+    fn set_dtr(&mut self, on: bool) -> io::Result<()>;
+}
+
+impl LineOutput for Box<dyn serialport::SerialPort> {
+    fn set_rts(&mut self, on: bool) -> io::Result<()> {
+        Ok(self.write_request_to_send(on)?)
+    }
+
+    fn set_dtr(&mut self, on: bool) -> io::Result<()> {
+        Ok(self.write_data_terminal_ready(on)?)
+    }
+}
+
+/// Issue #26: RTS and DTR of programs on virtual ports, passed on to the
+/// serial ports those virtual ports send data to (a radio's PTT, a
+/// microcontroller's reset). A line follows the programs that pass it on:
+/// on while any of them has it on. Lines nobody passes on keep what the
+/// port opened with.
+struct Lines {
+    kind: HubKind,
+    /// Per endpoint: which lines it passes on (virtual ports only).
+    pass: Vec<ControlLines>,
+    /// Per endpoint: the program's lines, as last taken from its virtual port.
+    program: Vec<ControlLines>,
+    /// Per endpoint: a serial port's lines as it opens (DTR off, RTS on
+    /// only for RTS/CTS flow control).
+    idle: Vec<ControlLines>,
+    /// Per endpoint: the lines a serial port should have now.
+    wanted: Vec<ControlLines>,
+    /// Per endpoint: changes of `wanted` its thread has not set yet, oldest
+    /// first, so a pulse shorter than its read timeout is not lost.
+    pending: Vec<VecDeque<ControlLines>>,
+}
+
+impl Lines {
+    fn new(kind: HubKind, pass: Vec<ControlLines>, idle: Vec<ControlLines>) -> Self {
+        let count = pass.len();
+        let mut lines = Self {
+            kind,
+            program: vec![ControlLines::OFF; count],
+            pass,
+            wanted: idle.clone(),
+            idle,
+            pending: (0..count).map(|_| VecDeque::new()).collect(),
+        };
+        lines.update();
+        lines
+    }
+
+    /// Notes what each serial port should have now.
+    fn update(&mut self) {
+        for target in 0..self.pass.len() {
+            let want = self.wanted(target);
+            if want != self.wanted[target] {
+                self.wanted[target] = want;
+                let pending = &mut self.pending[target];
+                if pending.len() == LINE_CHANGES_MAX {
+                    pending.pop_front();
+                }
+                pending.push_back(want);
+            }
+        }
+    }
+
+    /// The lines serial port `target` should have now.
+    fn wanted(&self, target: usize) -> ControlLines {
+        let count = self.pass.len();
+        let sources: Vec<usize> = (0..count)
+            .filter(|&s| s != target && route_targets(self.kind, count, s).contains(&target))
+            .collect();
+        let follow = |line: fn(&ControlLines) -> bool, idle: bool| {
+            let mut driving = sources.iter().filter(|&&s| line(&self.pass[s])).peekable();
+            if driving.peek().is_none() {
+                idle
+            } else {
+                driving.any(|&s| line(&self.program[s]))
+            }
+        };
+        let idle = self.idle[target];
+        ControlLines {
+            rts: follow(|l| l.rts, idle.rts),
+            dtr: follow(|l| l.dtr, idle.dtr),
+        }
+    }
+}
+
+/// Brings a serial port's lines from `set` to `want`; returns them as set
+/// now. A line that could not be set is tried again next time.
+///
+/// Windows' USB serial driver (usbser.sys, used by CDC-ACM devices) sends
+/// an RTS change to the device only together with a DTR request, so RTS is
+/// always followed by DTR, as esptool does.
+fn set_lines(
+    output: &mut dyn LineOutput,
+    mut set: ControlLines,
+    want: ControlLines,
+    counters: &Counters,
+) -> ControlLines {
+    let rts_changed = want.rts != set.rts;
+    if rts_changed {
+        match output.set_rts(want.rts) {
+            Ok(()) => set.rts = want.rts,
+            Err(e) => counters.warn(&format!("cannot set RTS: {e}")),
+        }
+    }
+    if rts_changed || want.dtr != set.dtr {
+        match output.set_dtr(want.dtr) {
+            Ok(()) => set.dtr = want.dtr,
+            Err(e) => counters.warn(&format!("cannot set DTR: {e}")),
+        }
+    }
+    set
+}
+
 struct Shared {
     kind: HubKind,
     /// Two virtual ports bridged together: each program's DTR reaches the
@@ -228,6 +351,10 @@ struct Shared {
     captures: Vec<Mutex<Option<Capture>>>,
     /// Per endpoint: a GPS simulator's settings, which can change while it runs.
     simulators: Vec<Option<Arc<Mutex<crate::gps::LiveSettings>>>>,
+    /// Each serial port's own thread sets its lines between reads: another
+    /// thread setting them on the same synchronous handle waits behind
+    /// those reads, for up to seconds.
+    lines: Mutex<Lines>,
 }
 
 impl Shared {
@@ -368,7 +495,10 @@ impl Shared {
     /// as they happen; this also runs now and then, so a change that
     /// crossed an attach cannot leave a stale line behind.
     fn follow_peer(&self, idx: usize, channel: &dyn ControlChannel) {
-        let dtr = self.peer(idx).and_then(|p| p.output_dtr()).unwrap_or(false);
+        let dtr = self
+            .peer(idx)
+            .and_then(|p| output_dtr(p.as_ref()))
+            .unwrap_or(false);
         channel.set_peer_dtr(dtr);
     }
 
@@ -376,7 +506,7 @@ impl Shared {
     /// take over each other's DTR. Returns the DTR passed on.
     fn wire_attached(&self, idx: usize, channel: &dyn ControlChannel) -> Option<bool> {
         self.follow_peer(idx, channel);
-        let own = channel.output_dtr();
+        let own = output_dtr(channel);
         if let (Some(dtr), Some(peer)) = (own, self.peer(idx)) {
             peer.set_peer_dtr(dtr);
         }
@@ -386,7 +516,7 @@ impl Shared {
     /// Null-modem pair: passes a change of the program's DTR at `idx` to
     /// the other end. Returns the DTR passed on.
     fn pass_dtr(&self, idx: usize, channel: &dyn ControlChannel, last: Option<bool>) -> Option<bool> {
-        let now = channel.output_dtr();
+        let now = output_dtr(channel);
         if let Some(dtr) = now
             && now != last
             && let Some(peer) = self.peer(idx)
@@ -395,6 +525,69 @@ impl Shared {
         }
         now
     }
+
+    /// The program at `idx` changed its lines.
+    fn program_lines(&self, idx: usize, lines: ControlLines) {
+        let mut table = self.lines.lock();
+        if table.program[idx] != lines {
+            table.program[idx] = lines;
+            table.update();
+        }
+    }
+
+    /// Which lines the virtual port at `idx` passes on, while running.
+    fn pass_lines(&self, idx: usize, pass: ControlLines) {
+        let mut table = self.lines.lock();
+        table.pass[idx] = pass;
+        table.update();
+    }
+
+    /// Takes every change of the program's lines at `idx` since `last`, in
+    /// order. Returns the lines now.
+    fn take_lines(&self, idx: usize, channel: &dyn ControlChannel, mut last: ControlLines) -> ControlLines {
+        loop {
+            let next = channel
+                .next_line_change()
+                .or_else(|| channel.output_lines().filter(|now| *now != last));
+            let Some(lines) = next else {
+                return last;
+            };
+            if lines != last {
+                last = lines;
+                self.program_lines(idx, lines);
+            }
+        }
+    }
+
+    /// Serial port `idx` just opened: changes from before are history, not
+    /// pulses to replay. Returns the lines it should have now.
+    fn open_lines(&self, idx: usize) -> ControlLines {
+        let mut table = self.lines.lock();
+        table.pending[idx].clear();
+        table.wanted[idx]
+    }
+
+    /// For the thread of serial port `idx`: makes every change the programs
+    /// made since the last call, in order. `set`: its lines as set so far.
+    fn follow_lines(&self, idx: usize, output: &mut dyn LineOutput, mut set: ControlLines) -> ControlLines {
+        let (changes, now) = {
+            let mut table = self.lines.lock();
+            if table.pending[idx].is_empty() && table.wanted[idx] == set {
+                return set;
+            }
+            (std::mem::take(&mut table.pending[idx]), table.wanted[idx])
+        };
+        for want in changes.into_iter().chain(std::iter::once(now)) {
+            if want != set {
+                set = set_lines(output, set, want, &self.counters[idx]);
+            }
+        }
+        set
+    }
+}
+
+fn output_dtr(channel: &dyn ControlChannel) -> Option<bool> {
+    channel.output_lines().map(|l| l.dtr)
 }
 
 fn is_transient(e: &io::Error) -> bool {
@@ -491,6 +684,17 @@ impl HubRuntime {
                     _ => None,
                 })
                 .collect(),
+            lines: Mutex::new(Lines::new(
+                spec.kind,
+                endpoints
+                    .iter()
+                    .map(|e| match e {
+                        EndpointSpec::Virtual { lines, .. } => *lines,
+                        _ => ControlLines::OFF,
+                    })
+                    .collect(),
+                endpoints.iter().map(idle_lines).collect(),
+            )),
         });
 
         let mut threads = Vec::with_capacity(2 * count);
@@ -522,6 +726,14 @@ impl HubRuntime {
 
     pub fn status(&self) -> Vec<EndpointStatus> {
         self.shared.counters.iter().map(Counters::snapshot).collect()
+    }
+
+    /// Changes which control lines the virtual port at `index` passes on;
+    /// they take effect at once.
+    pub(crate) fn set_control_lines(&self, index: usize, lines: ControlLines) {
+        if index < self.shared.counters.len() {
+            self.shared.pass_lines(index, lines);
+        }
     }
 
     /// Gives a running GPS simulator new settings (already checked).
@@ -617,7 +829,7 @@ fn run_endpoint(idx: usize, spec: EndpointSpec, driver: &Arc<dyn PortDriver>, sh
                 counters.set_error(format!("replay failed: {error}"));
             }
         }
-        EndpointSpec::Virtual { port } => virtual_loop(idx, port, driver.as_ref(), &shared),
+        EndpointSpec::Virtual { port, .. } => virtual_loop(idx, port, driver.as_ref(), &shared),
     }
     shared.detach(idx);
 }
@@ -625,6 +837,18 @@ fn run_endpoint(idx: usize, spec: EndpointSpec, driver: &Arc<dyn PortDriver>, sh
 // ---------------------------------------------------------------------------
 // Serial
 // ---------------------------------------------------------------------------
+
+/// A port's lines as SerialLoom opens it: DTR off, RTS on only for RTS/CTS
+/// flow control. Other endpoints have none.
+fn idle_lines(endpoint: &EndpointSpec) -> ControlLines {
+    match endpoint {
+        EndpointSpec::Serial { settings, .. } => ControlLines {
+            rts: settings.flow_control == FlowControl::Hardware,
+            dtr: false,
+        },
+        _ => ControlLines::OFF,
+    }
+}
 
 fn open_serial(port: &str, s: &SerialSettings) -> serialport::Result<Box<dyn serialport::SerialPort>> {
     use serialport::{DataBits, FlowControl as F, Parity as P, StopBits as S};
@@ -675,8 +899,15 @@ fn serial_loop(idx: usize, port: &str, settings: &SerialSettings, sh: &Shared) {
             }
         }
         tracing::info!("opened {port}");
+        let idle = idle_lines(&EndpointSpec::Serial {
+            port: port.into(),
+            settings: settings.clone(),
+        });
+        // A program may have had lines on before the port (re)opened.
+        let mut lines = set_lines(&mut reader, idle, sh.open_lines(idx), counters);
 
         while !sh.stopped() {
+            lines = sh.follow_lines(idx, &mut reader, lines);
             match reader.read(&mut buf) {
                 Ok(0) => std::thread::sleep(Duration::from_millis(1)),
                 Ok(n) => sh.route(idx, &buf[..n]),
@@ -687,6 +918,9 @@ fn serial_loop(idx: usize, port: &str, settings: &SerialSettings, sh: &Shared) {
                 }
             }
         }
+        // Lines the programs drove go back to how the port opened, so a
+        // radio does not stay keyed.
+        set_lines(&mut reader, lines, idle, counters);
         sh.detach(idx);
         drop(reader);
         if !sh.stopped() {
@@ -725,12 +959,14 @@ fn virtual_loop(idx: usize, port: &str, driver: &dyn PortDriver, sh: &Shared) {
         } else {
             None
         };
+        let mut lines = sh.take_lines(idx, channel.as_ref(), ControlLines::OFF);
 
         let mut polled = Instant::now() - STATE_POLL;
         while !sh.stopped() {
             if sh.null_modem {
                 dtr = sh.pass_dtr(idx, channel.as_ref(), dtr);
             }
+            lines = sh.take_lines(idx, channel.as_ref(), lines);
             if polled.elapsed() >= STATE_POLL {
                 polled = Instant::now();
                 if sh.null_modem {
@@ -760,6 +996,8 @@ fn virtual_loop(idx: usize, port: &str, driver: &dyn PortDriver, sh: &Shared) {
             }
         }
         sh.detach(idx);
+        // Nothing drives these lines any more, like an unplugged cable.
+        sh.program_lines(idx, ControlLines::OFF);
         if sh.null_modem
             && let Some(peer) = sh.peer(idx)
         {
@@ -1120,6 +1358,11 @@ mod tests {
             monitor: Mutex::new(Monitor::default()),
             captures: (0..n).map(|_| Mutex::new(None)).collect(),
             simulators: (0..n).map(|_| None).collect(),
+            lines: Mutex::new(Lines::new(
+                kind,
+                vec![ControlLines::OFF; n],
+                vec![ControlLines::OFF; n],
+            )),
         }
     }
 
@@ -1284,6 +1527,9 @@ mod tests {
     #[derive(Default)]
     struct Wire {
         dtr: AtomicBool,
+        rts: AtomicBool,
+        /// Line changes not taken yet, as the USB port keeps them.
+        changes: Mutex<VecDeque<ControlLines>>,
         /// `None` unless opened as one end of a pair.
         peer_dtr: Mutex<Option<bool>>,
         attached: AtomicBool,
@@ -1310,8 +1556,15 @@ mod tests {
             None
         }
 
-        fn output_dtr(&self) -> Option<bool> {
-            Some(self.0.dtr.load(Ordering::Relaxed))
+        fn output_lines(&self) -> Option<ControlLines> {
+            Some(ControlLines {
+                rts: self.0.rts.load(Ordering::Relaxed),
+                dtr: self.0.dtr.load(Ordering::Relaxed),
+            })
+        }
+
+        fn next_line_change(&self) -> Option<ControlLines> {
+            self.0.changes.lock().pop_front()
         }
 
         fn set_peer_dtr(&self, dtr: bool) {
@@ -1378,7 +1631,10 @@ mod tests {
     }
 
     fn virt(port: &str) -> HubEndpoint {
-        ep(EndpointSpec::Virtual { port: port.into() })
+        ep(EndpointSpec::Virtual {
+            port: port.into(),
+            lines: ControlLines::OFF,
+        })
     }
 
     fn start_wired(
@@ -1407,7 +1663,7 @@ mod tests {
     }
 
     /// Waits until `f` holds.
-    fn eventually(what: &str, f: impl Fn() -> bool) {
+    fn eventually(what: &str, mut f: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(3);
         while !f() {
             assert!(Instant::now() < deadline, "timed out waiting for: {what}");
@@ -1490,6 +1746,174 @@ mod tests {
                 assert_eq!(peer_dtr(w), None, "{kind:?}: not opened as a pair");
             }
         }
+    }
+
+    /// Records the lines a hub sets on a serial port.
+    #[derive(Clone, Default)]
+    struct FakeSerial(Arc<Mutex<Vec<(&'static str, bool)>>>);
+
+    impl LineOutput for FakeSerial {
+        fn set_rts(&mut self, on: bool) -> io::Result<()> {
+            self.0.lock().push(("rts", on));
+            Ok(())
+        }
+
+        fn set_dtr(&mut self, on: bool) -> io::Result<()> {
+            self.0.lock().push(("dtr", on));
+            Ok(())
+        }
+    }
+
+    impl FakeSerial {
+        fn take(&self) -> Vec<(&'static str, bool)> {
+            std::mem::take(&mut *self.0.lock())
+        }
+    }
+
+    fn lines(rts: bool, dtr: bool) -> ControlLines {
+        ControlLines { rts, dtr }
+    }
+
+    /// Plays the thread of serial port `idx` between two reads.
+    struct SerialSide {
+        idx: usize,
+        port: FakeSerial,
+        set: ControlLines,
+    }
+
+    impl SerialSide {
+        fn open(sh: &Shared, idx: usize, idle: ControlLines) -> Self {
+            sh.lines.lock().idle[idx] = idle;
+            let port = FakeSerial::default();
+            let set = set_lines(&mut port.clone(), idle, sh.open_lines(idx), &sh.counters[idx]);
+            Self { idx, port, set }
+        }
+
+        /// What the port was told since the last call.
+        fn sets(&mut self, sh: &Shared) -> Vec<(&'static str, bool)> {
+            self.set = sh.follow_lines(self.idx, &mut self.port.clone(), self.set);
+            self.port.take()
+        }
+    }
+
+    /// Issue #26: a split shares a radio (the serial master) between two
+    /// programs. Only the lines a virtual port passes on reach the radio;
+    /// a line two programs pass on is on while either has it on. RTS is
+    /// always followed by DTR, for usbser.sys.
+    #[test]
+    fn programs_drive_the_serial_port_lines() {
+        let sh = shared(HubKind::Split, vec![false, true, true]);
+        sh.pass_lines(1, lines(true, true));
+        sh.pass_lines(2, lines(false, true));
+        let mut radio = SerialSide::open(&sh, 0, ControlLines::OFF);
+        assert_eq!(radio.port.take(), vec![], "nothing on yet");
+
+        // Program 2 opens its port with both lines on (as most do): only
+        // DTR is passed on from it.
+        sh.program_lines(2, lines(true, true));
+        assert_eq!(radio.sets(&sh), vec![("dtr", true)]);
+
+        // Program 1 keys PTT with RTS, and lets go.
+        sh.program_lines(1, lines(true, false));
+        assert_eq!(radio.sets(&sh), vec![("rts", true), ("dtr", true)]);
+        sh.program_lines(1, lines(false, false));
+        assert_eq!(radio.sets(&sh), vec![("rts", false), ("dtr", true)]);
+
+        // DTR stays on while either program has it on.
+        sh.program_lines(1, lines(false, true));
+        sh.program_lines(2, lines(true, false));
+        assert_eq!(radio.sets(&sh), vec![]);
+        sh.program_lines(1, lines(false, false));
+        assert_eq!(radio.sets(&sh), vec![("dtr", false)]);
+
+        // A reset pulse that is over before the port's thread looks: both
+        // edges still reach the device, in order.
+        sh.program_lines(2, lines(false, true));
+        sh.program_lines(2, lines(false, false));
+        assert_eq!(radio.sets(&sh), vec![("dtr", true), ("dtr", false)]);
+
+        // Turned off while running: the line goes back to how the port opened.
+        sh.program_lines(1, lines(true, false));
+        assert_eq!(radio.sets(&sh), vec![("rts", true), ("dtr", false)]);
+        sh.pass_lines(1, lines(false, true));
+        assert_eq!(radio.sets(&sh), vec![("rts", false), ("dtr", false)]);
+
+        // The port reopens while a program holds DTR on: it gets DTR at
+        // once, without replaying what happened while it was closed.
+        sh.program_lines(2, lines(false, true));
+        sh.program_lines(2, lines(false, false));
+        sh.program_lines(2, lines(false, true));
+        let mut reopened = SerialSide::open(&sh, 0, ControlLines::OFF);
+        assert_eq!(reopened.port.take(), vec![("dtr", true)]);
+        assert_eq!(reopened.sets(&sh), vec![]);
+    }
+
+    /// Lines nobody passes on keep what the port opened with, such as RTS
+    /// on for RTS/CTS flow control. Lines follow the data: in a join the
+    /// master's program reaches every serial member, a member's only the
+    /// master; in a bus everyone's reaches everyone.
+    #[test]
+    fn lines_follow_the_data_routes() {
+        let sh = shared(HubKind::Join, vec![true, false, false, true]);
+        sh.pass_lines(0, lines(true, false));
+        sh.pass_lines(3, lines(true, true));
+        let mut a = SerialSide::open(&sh, 1, lines(true, false));
+        let mut b = SerialSide::open(&sh, 2, ControlLines::OFF);
+        assert_eq!(
+            a.port.take(),
+            vec![("rts", false), ("dtr", false)],
+            "driven by the master's program, which has RTS off"
+        );
+        assert_eq!(b.port.take(), vec![]);
+        sh.program_lines(0, lines(true, true));
+        assert_eq!(a.sets(&sh), vec![("rts", true), ("dtr", false)]);
+        assert_eq!(b.sets(&sh), vec![("rts", true), ("dtr", false)]);
+        sh.program_lines(3, lines(false, true));
+        assert_eq!((a.sets(&sh), b.sets(&sh)), (vec![], vec![]));
+
+        let sh = shared(HubKind::Bus, vec![true, false, true]);
+        sh.pass_lines(2, lines(false, true));
+        let mut serial = SerialSide::open(&sh, 1, ControlLines::OFF);
+        sh.program_lines(2, lines(true, true));
+        assert_eq!(serial.sets(&sh), vec![("dtr", true)]);
+    }
+
+    /// The virtual port's thread takes every change in order, so a reset
+    /// pulse shorter than its reaction time still reaches the device, and
+    /// what it drove goes off when SerialLoom loses the port.
+    #[test]
+    fn virtual_port_changes_reach_the_serial_port_in_order() {
+        let wire = Arc::new(Wire::default());
+        let driver = WireDriver(vec![("COM2".into(), Arc::clone(&wire))]);
+        let sh = shared(HubKind::Split, vec![false, true]);
+        sh.pass_lines(1, lines(true, true));
+        let mut device = SerialSide::open(&sh, 0, ControlLines::OFF);
+        let mut seen = Vec::new();
+        let mut expect = |device: &mut SerialSide, want: &[(&str, bool)]| {
+            eventually("device lines", || {
+                seen.extend(device.sets(&sh));
+                seen.len() >= want.len()
+            });
+            assert_eq!(std::mem::take(&mut seen), want);
+        };
+
+        std::thread::scope(|scope| {
+            let thread = scope.spawn(|| virtual_loop(1, "COM2", &driver, &sh));
+            eventually("attached", || wire.attached.load(Ordering::Relaxed));
+
+            wire.rts.store(true, Ordering::Relaxed);
+            expect(&mut device, &[("rts", true), ("dtr", false)]);
+
+            // A DTR pulse that is over before the hub looks.
+            wire.changes
+                .lock()
+                .extend([lines(true, true), lines(true, false)]);
+            expect(&mut device, &[("dtr", true), ("dtr", false)]);
+
+            sh.stop.store(true, Ordering::Relaxed);
+            thread.join().unwrap();
+            expect(&mut device, &[("rts", false), ("dtr", false)]);
+        });
     }
 
     #[test]

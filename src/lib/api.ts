@@ -5,6 +5,7 @@ import type {
   AppInfo,
   AppSettings,
   AutomationInfo,
+  ControlLines,
   CreateHubRequest,
   DriverInfo,
   EndpointRequest,
@@ -37,6 +38,8 @@ export interface Api {
   updateHub(id: string, name?: string, autostart?: boolean): Promise<HubView>;
   /** Changes a GPS simulator's settings; a running one takes them on at once. Index 0 is the master. */
   updateSimulator(id: string, index: number, gps: GpsSettings, cycleMs?: number): Promise<HubView>;
+  /** Chooses which control lines of the program on a virtual port reach the serial ports it sends to; a running hub takes them on at once. Index 0 is the master. */
+  setControlLines(id: string, index: number, lines: ControlLines): Promise<HubView>;
   deleteHub(id: string, removeVirtualPorts: boolean): Promise<void>;
   addMember(id: string, request: EndpointRequest): Promise<HubView>;
   removeMember(id: string, index: number, removeVirtualPort: boolean): Promise<HubView>;
@@ -80,6 +83,7 @@ const tauriApi: Api = {
   stopHub: (id) => invoke("stop_hub", { id }),
   updateHub: (id, name, autostart) => invoke("update_hub", { id, name, autostart }),
   updateSimulator: (id, index, gps, cycleMs) => invoke("update_simulator", { id, index, gps, cycleMs }),
+  setControlLines: (id, index, lines) => invoke("set_control_lines", { id, index, lines }),
   deleteHub: (id, removeVirtualPorts) => invoke("delete_hub", { id, removeVirtualPorts }),
   addMember: (id, request) => invoke("add_member", { id, request }),
   removeMember: (id, index, removeVirtualPort) =>

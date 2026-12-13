@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use crate::Engine;
 use crate::error::{Error, Result};
-use crate::model::{CreateHubRequest, EndpointRequest, HubKind};
+use crate::model::{ControlLines, CreateHubRequest, EndpointRequest, HubKind};
 use crate::winpipe::{PipeListener, PipeStream, current_user_sid, process_user_sid};
 
 /// Version of the request/response format, reported by `ping`.
@@ -133,6 +133,14 @@ pub enum Request {
         #[serde(default)]
         cycle_ms: Option<u32>,
     },
+    /// Chooses which control lines (RTS, DTR) of the program on a virtual
+    /// port reach the serial ports it sends data to. `index` 0 is the
+    /// master, then the members.
+    SetControlLines {
+        id: String,
+        index: usize,
+        lines: ControlLines,
+    },
     CreateVirtualPorts {
         names: Vec<String>,
     },
@@ -222,8 +230,14 @@ pub fn execute(engine: &Engine, req: Request) -> Result<Value> {
             let hub = engine.create_hub(CreateHubRequest {
                 name: custom_name.clone().unwrap_or_else(|| "Virtual null-modem".into()),
                 kind: HubKind::Bridge,
-                master: EndpointRequest::NewVirtual { name: a },
-                members: vec![EndpointRequest::NewVirtual { name: b }],
+                master: EndpointRequest::NewVirtual {
+                    name: a,
+                    lines: ControlLines::OFF,
+                },
+                members: vec![EndpointRequest::NewVirtual {
+                    name: b,
+                    lines: ControlLines::OFF,
+                }],
                 autostart,
                 start: true,
             })?;
@@ -258,6 +272,7 @@ pub fn execute(engine: &Engine, req: Request) -> Result<Value> {
             gps,
             cycle_ms,
         } => json(engine.update_simulator(&id, index, *gps, cycle_ms)?),
+        Request::SetControlLines { id, index, lines } => json(engine.set_control_lines(&id, index, lines)?),
         Request::CreateVirtualPorts { names } => json(engine.create_virtual_ports(names)?),
         Request::RenameVirtualPort { name, new_name } => json(engine.rename_virtual_port(&name, &new_name)?),
         Request::RemoveVirtualPort { name } => json(engine.remove_virtual_port(&name)?),

@@ -310,6 +310,10 @@ export const fr = {
   "inspector.master": "principal",
   "inspector.removeFromHub": "Retirer de la connexion",
   "inspector.removingEndpoint": "Retrait du point de connexion",
+  "inspector.linesTo": "Transmettre à {ports} :",
+  "inspector.linesTip":
+    "Quelles lignes de contrôle du programme sur ce port atteignent {ports}, par exemple pour passer une radio en émission (PTT) ou réinitialiser un microcontrôleur. Désactivées tant que vous ne les activez pas, car beaucoup de programmes activent les deux lignes à l'ouverture d'un port. Une ligne transmise par deux programmes est active tant que l'un d'eux l'active. Le point s'allume tant que le programme active la ligne. Windows ne signale un changement de RTS d'un programme qu'avec son prochain changement de DTR ou de paramètres du port : si un programme propose les deux, utilisez DTR.",
+  "inspector.linesSaving": "Enregistrement des lignes de contrôle",
   "inspector.dropped": "non transmis",
   "inspector.droppedTip": "La transmission a échoué",
   "inspector.mismatch":

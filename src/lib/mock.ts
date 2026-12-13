@@ -61,7 +61,9 @@ function newVirtual(name: string): VirtualPortInfo {
 }
 
 function resolve(r: EndpointRequest): HubEndpoint {
-  if (r.kind === "newVirtual") return { spec: { kind: "virtual", port: newVirtual(r.name).name }, created: true };
+  if (r.kind === "newVirtual") {
+    return { spec: { kind: "virtual", port: newVirtual(r.name).name, ...(r.lines ? { lines: r.lines } : {}) }, created: true };
+  }
   return { spec: r, created: false };
 }
 
@@ -253,6 +255,13 @@ export const mockApi: Api = {
     const endpoint = [h.spec.master, ...h.spec.members][index]?.spec;
     if (endpoint?.kind !== "replay") throw new Error("that endpoint is not a GPS simulator");
     endpoint.settings = { ...endpoint.settings, gps, ...(cycleMs ? { cycleMs } : {}) };
+    return delay(h);
+  },
+  setControlLines: async (id, index, lines) => {
+    const h = find(id);
+    const endpoint = [h.spec.master, ...h.spec.members][index]?.spec;
+    if (endpoint?.kind !== "virtual") throw new Error("only a virtual port passes on a program's control lines");
+    endpoint.lines = lines;
     return delay(h);
   },
   deleteHub: async (id, removeVirtual) => {

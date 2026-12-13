@@ -135,6 +135,7 @@ pub fn run() {
             commands::open_trace_window,
             commands::capture_link,
             commands::update_simulator,
+            commands::set_control_lines,
             commands::automation_info,
             commands::helper_status,
             commands::install_helper,

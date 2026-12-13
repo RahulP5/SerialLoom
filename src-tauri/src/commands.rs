@@ -275,6 +275,16 @@ pub async fn update_simulator(
 }
 
 #[tauri::command]
+pub async fn set_control_lines(
+    state: State<'_, AppState>,
+    id: String,
+    index: usize,
+    lines: serialloom_core::model::ControlLines,
+) -> CmdResult<HubView> {
+    blocking(&state, move |e| e.set_control_lines(&id, index, lines)).await
+}
+
+#[tauri::command]
 pub async fn capture_link(
     state: State<'_, AppState>,
     id: String,

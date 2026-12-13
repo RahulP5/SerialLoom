@@ -3,7 +3,7 @@ import { t } from "../i18n";
 import { api, errorText, inTauri } from "./api";
 import { HUB_KINDS } from "./format";
 import { DEFAULT_GPS, GPS_FIXES, NMEA_SENTENCES, REPLAY_FORMATS, isGps } from "./types";
-import type { GpsSettings, NmeaSentence, ReplayFormat, CreateHubRequest, EndpointSpec, HubKind, HubSpec } from "./types";
+import type { ControlLines, GpsSettings, NmeaSentence, ReplayFormat, CreateHubRequest, EndpointSpec, HubKind, HubSpec } from "./types";
 
 type Position = { x: number; y: number };
 type SavedHub = Omit<CreateHubRequest, "start" | "master" | "members"> & {
@@ -64,10 +64,18 @@ function comName(value: unknown): string {
   return name;
 }
 
+/** Optional: backups from before control lines existed have none. */
+function controlLines(value: unknown): { lines?: ControlLines } {
+  if (value === undefined) return {};
+  const { rts = false, dtr = false } = record(value);
+  if (typeof rts !== "boolean" || typeof dtr !== "boolean") return invalid();
+  return rts || dtr ? { lines: { rts, dtr } } : {};
+}
+
 function endpoint(value: unknown): EndpointSpec {
   const e = record(value);
   switch (e.kind) {
-    case "virtual": return { kind: e.kind, port: comName(e.port) };
+    case "virtual": return { kind: e.kind, port: comName(e.port), ...controlLines(e.lines) };
     case "tcpServer": return { kind: e.kind, bind: textValue(e.bind) };
     case "tcpClient": return { kind: e.kind, address: textValue(e.address) };
     case "udp": {

@@ -15,7 +15,7 @@ use std::io;
 use std::time::Duration;
 
 use crate::error::{Error, Result};
-use crate::model::{DriverInfo, VirtualPortInfo};
+use crate::model::{ControlLines, DriverInfo, VirtualPortInfo};
 
 pub use serialloom_proto::PortState as ControlState;
 
@@ -39,11 +39,21 @@ pub trait ControlChannel: Send + Sync {
     /// What the program on the COM side has configured, when available.
     fn state(&self) -> Option<ControlState>;
 
-    /// The program's DTR, for wiring the other end of a pair: on while a
-    /// program has the port open with DTR on (closing the port drops it, as
-    /// on a real port). `None` when the driver cannot tell. A change also
-    /// ends a waiting [`read`](Self::read) early, so it is passed on at once.
-    fn output_dtr(&self) -> Option<bool> {
+    /// The program's RTS and DTR as a cable passes them on: each on while a
+    /// program has the port open with that line on (closing the port drops
+    /// both, as on a real port). `None` when the driver cannot tell. A
+    /// change also ends a waiting [`read`](Self::read) early, so it is
+    /// passed on at once.
+    fn output_lines(&self) -> Option<ControlLines> {
+        None
+    }
+
+    /// The oldest change of [`output_lines`](Self::output_lines) not taken
+    /// yet, so that a pulse shorter than the hub's reaction time (such as a
+    /// microcontroller reset) still gets passed on. Changes made before the
+    /// port was attached are not kept. `None` when there is none, or when
+    /// the driver does not record them.
+    fn next_line_change(&self) -> Option<ControlLines> {
         None
     }
 

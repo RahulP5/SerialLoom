@@ -76,15 +76,24 @@ export interface UdpSettings {
   framing: "raw" | "nmea0183";
 }
 
+/** RTS and DTR: a program's output lines, or which of them a virtual port passes on. */
+export interface ControlLines {
+  rts: boolean;
+  dtr: boolean;
+}
+
+export const NO_LINES: ControlLines = { rts: false, dtr: false };
+
 export type EndpointSpec =
   | { kind: "serial"; port: string; settings: SerialSettings }
-  | { kind: "virtual"; port: string }
+  /** `lines`: the program's control lines that reach the serial ports this port sends to (absent: none). */
+  | { kind: "virtual"; port: string; lines?: ControlLines }
   | { kind: "tcpServer"; bind: string }
   | { kind: "tcpClient"; address: string }
   | { kind: "udp"; settings: UdpSettings }
   | { kind: "replay"; settings: ReplaySettings };
 
-export type EndpointRequest = EndpointSpec | { kind: "newVirtual"; name: string };
+export type EndpointRequest = EndpointSpec | { kind: "newVirtual"; name: string; lines?: ControlLines };
 
 export interface HubEndpoint {
   spec: EndpointSpec;

@@ -310,6 +310,10 @@ export const ptBR: Messages = {
   "inspector.master": "mestre",
   "inspector.removeFromHub": "Remover da conexão",
   "inspector.removingEndpoint": "Removendo a ponta",
+  "inspector.linesTo": "Passar para {ports}:",
+  "inspector.linesTip":
+    "Quais linhas de controle do programa nesta porta chegam a {ports}, por exemplo para acionar o PTT de um rádio ou reiniciar um microcontrolador. Desligadas até você ligá-las, pois muitos programas ativam as duas linhas ao abrir uma porta. Uma linha passada por dois programas fica ativa enquanto qualquer um deles a ativar. O ponto acende enquanto o programa mantém a linha ativa. O Windows só informa uma mudança de RTS de um programa junto com a próxima mudança de DTR ou das configurações da porta: se um programa oferecer as duas, use DTR.",
+  "inspector.linesSaving": "Salvando as linhas de controle",
   "inspector.dropped": "descartado",
   "inspector.droppedTip": "Não pôde ser entregue",
   "inspector.mismatch":

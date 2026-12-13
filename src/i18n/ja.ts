@@ -309,6 +309,10 @@ export const ja: Messages = {
   "inspector.master": "マスター",
   "inspector.removeFromHub": "接続から外す",
   "inspector.removingEndpoint": "エンドポイントを外しています",
+  "inspector.linesTo": "{ports} に渡す:",
+  "inspector.linesTip":
+    "このポートのプログラムのどの制御線を {ports} に渡すか。たとえば無線機の PTT やマイコンのリセットに使います。多くのプログラムはポートを開くと両方の線をオンにするため、オンにするまでは渡しません。2 つのプログラムが渡す線は、どちらかがオンにしている間オンになります。プログラムが線をオンにしている間、点が点灯します。Windows はプログラムの RTS の変化を、次の DTR またはポート設定の変更と一緒にしか伝えません。プログラムがどちらも選べる場合は DTR を使ってください。",
+  "inspector.linesSaving": "制御線を保存しています",
   "inspector.dropped": "破棄",
   "inspector.droppedTip": "配信できませんでした",
   "inspector.mismatch":

@@ -237,6 +237,26 @@ pub enum UdpFraming {
     Nmea0183,
 }
 
+/// The RTS and DTR output lines: a program's as it sets them on a virtual
+/// port, or which of them a virtual port passes on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ControlLines {
+    pub rts: bool,
+    pub dtr: bool,
+}
+
+impl ControlLines {
+    pub const OFF: Self = Self {
+        rts: false,
+        dtr: false,
+    };
+
+    pub fn is_off(&self) -> bool {
+        *self == Self::OFF
+    }
+}
+
 /// Something a hub can read bytes from and write bytes to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -251,6 +271,11 @@ pub enum EndpointSpec {
     /// other programs open `port` (e.g. COM20) as a normal serial port.
     Virtual {
         port: String,
+        /// The program's control lines that reach the serial ports this
+        /// endpoint sends to, for example RTS keying a radio's PTT. Off by
+        /// default: many programs raise RTS and DTR as they open a port.
+        #[serde(default, skip_serializing_if = "ControlLines::is_off")]
+        lines: ControlLines,
     },
     /// Listen for one TCP client (the newest client replaces older ones).
     TcpServer {
@@ -271,7 +296,7 @@ pub enum EndpointSpec {
 impl EndpointSpec {
     pub fn label(&self) -> String {
         match self {
-            EndpointSpec::Serial { port, .. } | EndpointSpec::Virtual { port } => port.clone(),
+            EndpointSpec::Serial { port, .. } | EndpointSpec::Virtual { port, .. } => port.clone(),
             EndpointSpec::TcpServer { bind } => format!("tcp://{bind} (listen)"),
             EndpointSpec::TcpClient { address } => format!("tcp://{address}"),
             EndpointSpec::Udp { settings } => {
@@ -293,7 +318,7 @@ impl EndpointSpec {
     /// COM port name this endpoint occupies, real or virtual.
     pub fn port_name(&self) -> Option<&str> {
         match self {
-            EndpointSpec::Serial { port, .. } | EndpointSpec::Virtual { port } => Some(port),
+            EndpointSpec::Serial { port, .. } | EndpointSpec::Virtual { port, .. } => Some(port),
             _ => None,
         }
     }
@@ -385,6 +410,8 @@ pub enum EndpointRequest {
     /// An existing SerialLoom virtual port.
     Virtual {
         port: String,
+        #[serde(default)]
+        lines: ControlLines,
     },
     TcpServer {
         bind: String,
@@ -401,6 +428,8 @@ pub enum EndpointRequest {
     NewVirtual {
         /// `COM20`, or `COM#` to pick the next free number.
         name: String,
+        #[serde(default)]
+        lines: ControlLines,
     },
 }
 
@@ -620,10 +649,53 @@ mod tests {
     fn endpoint_json_shape() {
         let req: EndpointRequest = serde_json::from_str(r#"{"kind":"newVirtual","name":"COM#"}"#).unwrap();
         assert!(matches!(req, EndpointRequest::NewVirtual { .. }));
-        let spec = EndpointSpec::Virtual { port: "COM20".into() };
+        let spec = EndpointSpec::Virtual {
+            port: "COM20".into(),
+            lines: ControlLines::OFF,
+        };
         assert_eq!(
             serde_json::to_string(&spec).unwrap(),
             r#"{"kind":"virtual","port":"COM20"}"#
+        );
+    }
+
+    /// Issue #26: control lines are saved only when passed on, so saved
+    /// topologies and older versions keep reading each other's files.
+    #[test]
+    fn control_lines_json_shape() {
+        let spec: EndpointSpec = serde_json::from_str(r#"{"kind":"virtual","port":"COM20"}"#).unwrap();
+        assert_eq!(
+            spec,
+            EndpointSpec::Virtual {
+                port: "COM20".into(),
+                lines: ControlLines::OFF
+            }
+        );
+        let spec = EndpointSpec::Virtual {
+            port: "COM20".into(),
+            lines: ControlLines {
+                rts: true,
+                dtr: false,
+            },
+        };
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(
+            json,
+            r#"{"kind":"virtual","port":"COM20","lines":{"rts":true,"dtr":false}}"#
+        );
+        assert_eq!(serde_json::from_str::<EndpointSpec>(&json).unwrap(), spec);
+
+        let req: EndpointRequest =
+            serde_json::from_str(r#"{"kind":"newVirtual","name":"COM#","lines":{"dtr":true}}"#).unwrap();
+        assert_eq!(
+            req,
+            EndpointRequest::NewVirtual {
+                name: "COM#".into(),
+                lines: ControlLines {
+                    rts: false,
+                    dtr: true
+                }
+            }
         );
     }
 }

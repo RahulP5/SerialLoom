@@ -316,6 +316,10 @@ export const es: Messages = {
   "inspector.master": "maestro",
   "inspector.removeFromHub": "Quitar de la conexión",
   "inspector.removingEndpoint": "Quitando el extremo",
+  "inspector.linesTo": "Pasar a {ports}:",
+  "inspector.linesTip":
+    "Qué líneas de control del programa en este puerto llegan a {ports}, por ejemplo para activar el PTT de una radio o reiniciar un microcontrolador. Desactivadas hasta que las active, porque muchos programas activan ambas líneas al abrir un puerto. Una línea que pasan dos programas está activa mientras cualquiera de ellos la tenga activa. El punto se enciende mientras el programa tiene la línea activa. Windows comunica un cambio de RTS de un programa solo con su siguiente cambio de DTR o de la configuración del puerto: si un programa ofrece ambas, use DTR.",
+  "inspector.linesSaving": "Guardando las líneas de control",
   "inspector.dropped": "descartado",
   "inspector.droppedTip": "No se pudo entregar",
   "inspector.mismatch":

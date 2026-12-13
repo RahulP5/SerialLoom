@@ -3,9 +3,13 @@ import { Activity, Eraser, Pause, Pencil, Play, Plus, Square, Trash, X } from "l
 import clsx from "clsx";
 import { useStore } from "../store";
 import { api } from "../lib/api";
-import { HUB_COLOR, hubLabel, ascii, endpointSubtitle, endpointTitle, formatBytes, formatRate, hex, speedMismatch } from "../lib/format";
+import {
+  HUB_COLOR, hubLabel, ascii, endpointSubtitle, endpointTitle, formatBytes, formatRate, hex, lineTargets, speedMismatch,
+} from "../lib/format";
 import { HUB_ICON } from "./nodes/HubNode";
-import { isGps, withGpsDefaults, type HubView, type MonitorRecord, type ReplaySettings } from "../lib/types";
+import {
+  NO_LINES, isGps, withGpsDefaults, type ControlLines, type HubView, type LineStatus, type MonitorRecord, type ReplaySettings,
+} from "../lib/types";
 import { useT } from "../i18n";
 import { GpsFields } from "./dialogs/EndpointEditor";
 
@@ -153,6 +157,7 @@ function HubInspector({ hub }: { hub: HubView }) {
               const r = hubRates[i];
               const err = status.running ? st?.lastError : null;
               const warning = status.running ? st?.warning : null;
+              const linePorts = e.spec.kind === "virtual" ? lineTargets(spec.kind, endpoints, i) : [];
               return (
                 <div key={i} className="rounded-lg border border-ink-700 bg-ink-850 px-3 py-2">
                   <div className="flex items-center gap-2">
@@ -194,6 +199,15 @@ function HubInspector({ hub }: { hub: HubView }) {
                       </span>
                     </div>
                   )}
+                  {e.spec.kind === "virtual" && linePorts.length > 0 && (
+                    <LinePassing
+                      hubId={spec.id}
+                      index={i}
+                      lines={e.spec.lines ?? NO_LINES}
+                      program={status.running && st?.peerOpen ? st.line : null}
+                      ports={linePorts.join(", ")}
+                    />
+                  )}
                   {err && <p className="mt-1.5 text-[11px] break-words text-rose-300">{err}</p>}
                   {warning && <p className="mt-1.5 text-[11px] break-words text-amber-300">{warning}</p>}
                 </div>
@@ -215,6 +229,42 @@ function HubInspector({ hub }: { hub: HubView }) {
         )}
         <TrafficMonitor hub={hub} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * Issue #26: which of the program's control lines reach the serial ports, such as RTS for a radio's
+ * PTT. A dot lights while the program has that line on.
+ */
+function LinePassing({ hubId, index, lines, program, ports }: {
+  hubId: string;
+  index: number;
+  lines: ControlLines;
+  program: LineStatus | null | undefined;
+  ports: string;
+}) {
+  const run = useStore((s) => s.run);
+  const t = useT();
+  const toggle = (line: keyof ControlLines) =>
+    run(t("inspector.linesSaving"), () => api.setControlLines(hubId, index, { ...lines, [line]: !lines[line] }));
+  return (
+    <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-ink-400" title={t("inspector.linesTip", { ports })}>
+      <span className="min-w-0 truncate">{t("inspector.linesTo", { ports })}</span>
+      {(["rts", "dtr"] as const).map((line) => (
+        <button
+          key={line}
+          aria-pressed={lines[line]}
+          onClick={() => void toggle(line)}
+          className={clsx(
+            "chip shrink-0 gap-1 border font-mono",
+            lines[line] ? "border-loom-500 bg-loom-500/20 text-ink-0" : "border-ink-700 bg-ink-900 text-ink-400 hover:text-ink-200",
+          )}
+        >
+          <span className={clsx("h-1.5 w-1.5 rounded-full", program?.[line] ? "bg-emerald-400" : "bg-ink-600")} />
+          {line.toUpperCase()}
+        </button>
+      ))}
     </div>
   );
 }

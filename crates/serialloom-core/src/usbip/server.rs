@@ -21,6 +21,7 @@ use parking_lot::{Condvar, Mutex};
 use super::cdc::{self, CdcState, ControlReply};
 use super::protocol::{self as p, Command, DeviceInfo, OpRequest, Submit};
 use crate::driver::{ControlChannel, ControlState};
+use crate::model::ControlLines;
 
 /// Bytes buffered in each direction. Past it, the program's writes wait
 /// for SerialLoom, and SerialLoom's writes wait for the program.
@@ -32,6 +33,9 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const READ_STALL: Duration = Duration::from_secs(2);
 #[cfg(test)]
 const READ_STALL: Duration = Duration::from_millis(300);
+/// Control line changes kept for the hub. It takes them within
+/// milliseconds; a program toggling faster than that loses the oldest.
+const LINE_CHANGES_MAX: usize = 64;
 
 struct Pending {
     seqnum: u32,
@@ -78,6 +82,11 @@ struct DevState {
     last_in: Option<(u32, Vec<u8>)>,
     /// The last notification request completed. Same as `last_in`.
     last_notify: Option<u32>,
+    /// The program's control lines as last passed on (see [`output_lines`]).
+    lines: ControlLines,
+    /// Changes of `lines` the hub has not taken yet, oldest first. Kept only
+    /// while SerialLoom has the control side open.
+    line_changes: VecDeque<ControlLines>,
 }
 
 /// One exported virtual serial device.
@@ -109,6 +118,8 @@ impl VirtualDevice {
                 notify_active: false,
                 last_in: None,
                 last_notify: None,
+                lines: ControlLines::OFF,
+                line_changes: VecDeque::new(),
             }),
             data_ready: Condvar::new(),
             room: Condvar::new(),
@@ -158,6 +169,9 @@ impl VirtualDevice {
         st.control_open = true;
         st.peer_dtr = peer_dtr;
         st.from_host.clear();
+        // Changes from before the hub was there are history, not a pulse to replay.
+        st.line_changes.clear();
+        st.lines = output_lines(&st);
         flush_notify(&mut st);
         Ok(DeviceChannel(Arc::clone(self)))
     }
@@ -186,6 +200,7 @@ impl VirtualDevice {
         st.cdc.dtr = false;
         st.cdc.rts = false;
         st.cdc.configured = false;
+        note_lines(&mut st);
         // The other end of a pair sees DTR drop.
         self.data_ready.notify_all();
     }
@@ -194,11 +209,10 @@ impl VirtualDevice {
         let mut st = self.state.lock();
         match s.ep {
             0 => {
-                let before = output_dtr(&st);
                 let reply = st.cdc.control(&s.setup, &s.data);
-                if output_dtr(&st) != before {
-                    // DTR for the other end of a pair: wake the hub, which
-                    // waits in `read`.
+                if note_lines(&mut st) {
+                    // RTS or DTR for the other end of a pair or a serial
+                    // port: wake the hub, which waits in `read`.
                     self.data_ready.notify_all();
                 }
                 let msg = match reply {
@@ -257,7 +271,8 @@ impl VirtualDevice {
     fn mark_open(&self, st: &mut DevState) {
         if !st.port_open {
             st.port_open = true;
-            // Its DTR now counts for the other end of a pair.
+            // Its lines now count for the other end of a pair.
+            note_lines(st);
             self.data_ready.notify_all();
             tracing::info!("virtual device {}: a program opened the port", self.info.busid);
         }
@@ -311,6 +326,7 @@ impl VirtualDevice {
                 st.port_open = false;
                 st.to_host.clear();
                 st.notified = None;
+                note_lines(&mut st);
                 self.room.notify_all();
                 self.data_ready.notify_all();
                 tracing::info!("virtual device {}: the program closed the port", self.info.busid);
@@ -356,10 +372,29 @@ fn flush_in(st: &mut DevState) {
     }
 }
 
-/// The program's DTR as the other end of a null-modem pair sees it: off
-/// while no program has the port open, as on a real port.
-fn output_dtr(st: &DevState) -> bool {
-    st.port_open && st.cdc.dtr
+/// The program's RTS and DTR as a cable passes them on: off while no
+/// program has the port open, as on a real port.
+fn output_lines(st: &DevState) -> ControlLines {
+    ControlLines {
+        rts: st.port_open && st.cdc.rts,
+        dtr: st.port_open && st.cdc.dtr,
+    }
+}
+
+/// Notes a change of [`output_lines`] for the hub. Returns whether they changed.
+fn note_lines(st: &mut DevState) -> bool {
+    let now = output_lines(st);
+    if now == st.lines {
+        return false;
+    }
+    st.lines = now;
+    if st.control_open {
+        if st.line_changes.len() == LINE_CHANGES_MAX {
+            st.line_changes.pop_front();
+        }
+        st.line_changes.push_back(now);
+    }
+    true
 }
 
 /// Reports DCD/DSR when they change: on while SerialLoom is attached, or
@@ -426,8 +461,12 @@ impl ControlChannel for DeviceChannel {
         })
     }
 
-    fn output_dtr(&self) -> Option<bool> {
-        Some(output_dtr(&self.0.state.lock()))
+    fn output_lines(&self) -> Option<ControlLines> {
+        Some(output_lines(&self.0.state.lock()))
+    }
+
+    fn next_line_change(&self) -> Option<ControlLines> {
+        self.0.state.lock().line_changes.pop_front()
     }
 
     fn set_peer_dtr(&self, dtr: bool) {
@@ -475,6 +514,7 @@ impl Drop for DeviceChannel {
         st.control_open = false;
         st.peer_dtr = None;
         st.from_host.clear();
+        st.line_changes.clear();
         release_out(&mut st);
         flush_notify(&mut st);
     }
@@ -874,6 +914,23 @@ mod tests {
         [0x21, 0x22, 0x2 | u8::from(dtr), 0, 0, 0, 0, 0]
     }
 
+    /// SET_CONTROL_LINE_STATE with these RTS and DTR.
+    fn set_lines(rts: bool, dtr: bool) -> [u8; 8] {
+        [0x21, 0x22, u8::from(rts) << 1 | u8::from(dtr), 0, 0, 0, 0, 0]
+    }
+
+    fn lines(rts: bool, dtr: bool) -> ControlLines {
+        ControlLines { rts, dtr }
+    }
+
+    fn dtr_of(channel: &DeviceChannel) -> Option<bool> {
+        channel.output_lines().map(|l| l.dtr)
+    }
+
+    fn line_changes(channel: &DeviceChannel) -> Vec<ControlLines> {
+        std::iter::from_fn(|| channel.next_line_change()).collect()
+    }
+
     /// Reads a SERIAL_STATE notification: (seqnum, DCD/DSR bits).
     fn serial_state(host: &mut Client) -> (u32, u16) {
         let (seq, status, data) = host.ret();
@@ -895,13 +952,13 @@ mod tests {
         // DTR before the port counts as open is not passed on.
         host.submit(2, p::DIR_OUT, 0, 0, set_dtr(true), &[]);
         assert_eq!(ret_out(&mut host), (2, 0));
-        assert_eq!(channel.output_dtr(), Some(false));
+        assert_eq!(dtr_of(&channel), Some(false));
 
         // Program opens the port. Nothing at the other end: DSR/DCD off.
         host.submit(3, p::DIR_IN, cdc::EP_DATA_IN, 64, [0; 8], &[]);
         host.submit(4, p::DIR_IN, cdc::EP_NOTIFY, 10, [0; 8], &[]);
         assert_eq!(serial_state(&mut host), (4, 0));
-        assert_eq!(channel.output_dtr(), Some(true));
+        assert_eq!(dtr_of(&channel), Some(true));
 
         // The other program raises DTR, then drops it.
         host.submit(5, p::DIR_IN, cdc::EP_NOTIFY, 10, [0; 8], &[]);
@@ -916,7 +973,7 @@ mod tests {
         // The program drops DTR (usbser.sys leaves RTS on).
         host.submit(8, p::DIR_OUT, 0, 0, set_dtr(false), &[]);
         assert_eq!(ret_out(&mut host), (8, 0));
-        assert_eq!(channel.output_dtr(), Some(false));
+        assert_eq!(dtr_of(&channel), Some(false));
         host.submit(9, p::DIR_OUT, 0, 0, set_dtr(true), &[]);
         assert_eq!(ret_out(&mut host), (9, 0));
 
@@ -926,16 +983,16 @@ mod tests {
         host.unlink(11, 3);
         assert_eq!(ret_out(&mut host), (11, p::ECONNRESET));
         assert!(dev.is_port_open(), "only the read: a pause");
-        assert_eq!(channel.output_dtr(), Some(true));
+        assert_eq!(dtr_of(&channel), Some(true));
         host.unlink(12, 10);
         assert_eq!(ret_out(&mut host), (12, p::ECONNRESET));
         assert!(!dev.is_port_open());
-        assert_eq!(channel.output_dtr(), Some(false));
+        assert_eq!(dtr_of(&channel), Some(false));
         channel.set_peer_dtr(true);
         host.submit(13, p::DIR_IN, cdc::EP_DATA_IN, 64, [0; 8], &[]);
         host.submit(14, p::DIR_IN, cdc::EP_NOTIFY, 10, [0; 8], &[]);
         assert_eq!(serial_state(&mut host), (14, 0x3));
-        assert_eq!(channel.output_dtr(), Some(true));
+        assert_eq!(dtr_of(&channel), Some(true));
 
         // SerialLoom lets go of the port: DSR/DCD off.
         host.submit(15, p::DIR_IN, cdc::EP_NOTIFY, 10, [0; 8], &[]);
@@ -999,8 +1056,106 @@ mod tests {
             let (n, waited) = reader.join().unwrap();
             assert_eq!(n, 0);
             assert!(waited < Duration::from_secs(2), "waited {waited:?}");
-            assert_eq!(channel.output_dtr(), Some(dtr));
+            assert_eq!(dtr_of(&channel), Some(dtr));
         }
+    }
+
+    /// Issue #26: an RTS change wakes the hub as a DTR change does, so a
+    /// radio's PTT follows the program at once.
+    #[test]
+    fn rts_changes_wake_the_hub() {
+        let server = UsbipServer::start().unwrap();
+        let dev = server.add_device("SLTEST17");
+        let mut host = Client::import(server.port(), dev.busid());
+        let channel = Arc::new(dev.open_control().unwrap());
+        host.submit(1, p::DIR_IN, cdc::EP_DATA_IN, 64, [0; 8], &[]);
+        host.sync(2);
+
+        for (seq, rts) in [(3, true), (4, false)] {
+            let reader = {
+                let channel = Arc::clone(&channel);
+                std::thread::spawn(move || {
+                    let t = Instant::now();
+                    let mut buf = [0u8; 8];
+                    (
+                        channel.read(&mut buf, Duration::from_secs(5)).unwrap(),
+                        t.elapsed(),
+                    )
+                })
+            };
+            std::thread::sleep(Duration::from_millis(50));
+            host.submit(seq, p::DIR_OUT, 0, 0, set_lines(rts, false), &[]);
+            assert_eq!(ret_out(&mut host), (seq, 0));
+            let (n, waited) = reader.join().unwrap();
+            assert_eq!(n, 0);
+            assert!(waited < Duration::from_secs(2), "waited {waited:?}");
+            assert_eq!(channel.output_lines(), Some(lines(rts, false)));
+        }
+    }
+
+    /// Issue #26: every change is kept in order, so a pulse shorter than
+    /// the hub's reaction time (a microcontroller reset) is not lost.
+    /// Opening and closing the port count as changes; changes from before
+    /// the hub attached do not.
+    #[test]
+    fn line_changes_are_kept_in_order() {
+        let server = UsbipServer::start().unwrap();
+        let dev = server.add_device("SLTEST18");
+        let mut host = Client::import(server.port(), dev.busid());
+        let mut seq = 0;
+        let mut set = |host: &mut Client, rts: bool, dtr: bool| {
+            seq += 1;
+            host.submit(100 + seq, p::DIR_OUT, 0, 0, set_lines(rts, dtr), &[]);
+            assert_eq!(ret_out(host), (100 + seq, 0));
+        };
+        host.submit(1, p::DIR_OUT, 0, 0, SET_CONFIGURATION, &[]);
+        assert_eq!(ret_out(&mut host), (1, 0));
+
+        // A program opens the port and pulses DTR before SerialLoom attaches.
+        host.submit(2, p::DIR_IN, cdc::EP_DATA_IN, 64, [0; 8], &[]);
+        host.submit(3, p::DIR_IN, cdc::EP_NOTIFY, 10, [0; 8], &[]);
+        assert_eq!(serial_state(&mut host), (3, 0));
+        set(&mut host, false, true);
+        set(&mut host, true, false);
+        let channel = dev.open_control().unwrap();
+        assert_eq!(line_changes(&channel), vec![]);
+        assert_eq!(channel.output_lines(), Some(lines(true, false)));
+
+        // A quick reset pulse on DTR, then RTS off: all of it, in order.
+        for (rts, dtr) in [(true, true), (true, false), (false, false), (false, false)] {
+            set(&mut host, rts, dtr);
+        }
+        assert_eq!(
+            line_changes(&channel),
+            vec![lines(true, true), lines(true, false), lines(false, false)]
+        );
+
+        // Closing the port drops the lines it had on.
+        set(&mut host, true, true);
+        host.unlink(4, 2);
+        assert_eq!(ret_out(&mut host), (4, p::ECONNRESET));
+        host.unlink(5, 3);
+        assert_eq!(ret_out(&mut host).0, 5);
+        assert!(!dev.is_port_open());
+        assert_eq!(
+            line_changes(&channel),
+            vec![lines(true, true), lines(false, false)]
+        );
+        assert_eq!(channel.output_lines(), Some(lines(false, false)));
+
+        // A program changing lines faster than the hub takes them loses
+        // the oldest changes only.
+        host.submit(6, p::DIR_IN, cdc::EP_DATA_IN, 64, [0; 8], &[]);
+        host.sync(7);
+        for i in 0..(LINE_CHANGES_MAX + 10) {
+            set(&mut host, i.is_multiple_of(2), false);
+        }
+        let kept = line_changes(&channel);
+        assert_eq!(kept.len(), LINE_CHANGES_MAX);
+        assert_eq!(
+            kept.last(),
+            Some(&lines((LINE_CHANGES_MAX + 9).is_multiple_of(2), false))
+        );
     }
 
     /// Reads from the control side until `len` bytes arrived.

@@ -113,6 +113,12 @@ export async function openExternal(url: string) {
   await openUrl(url);
 }
 
+/** Shows a file in File Explorer, selected. */
+export async function revealFile(path: string) {
+  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+  await revealItemInDir(path);
+}
+
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;
   if (e instanceof Error) return e.message;

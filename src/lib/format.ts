@@ -35,6 +35,8 @@ export function specTitle(s: EndpointSpec | EndpointRequest): string {
       return s.settings.receive ? s.settings.bind : s.settings.destination;
     case "replay":
       return s.settings.path.split(/[\\/]/).pop() || t(`editor.${s.settings.format}`);
+    case "log":
+      return `${s.settings.prefix}_…`;
     case "newVirtual":
       return s.name === "COM#" ? t("endpoint.autoCom") : s.name;
   }
@@ -83,7 +85,14 @@ export function endpointSubtitle(e: HubEndpoint, running: boolean, status?: Endp
       return s.settings.destination ? `UDP → ${s.settings.destination}` : "UDP";
     case "replay":
       return t(`editor.${s.settings.format}`);
+    case "log":
+      return running && status?.file ? fileName(status.file) : t("log.subtitle", { folder: s.settings.folder });
   }
+}
+
+/** The last part of a file path. */
+export function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
 }
 
 export const HUB_KINDS: HubKind[] = ["split", "join", "bridge", "bus"];

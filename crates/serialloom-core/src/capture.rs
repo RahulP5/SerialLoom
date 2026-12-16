@@ -415,7 +415,7 @@ fn timestamp(time: SystemTime) -> String {
 }
 
 /// UTC time of the read that completed a sentence, to 10 µs.
-fn nmea_timestamp(time: SystemTime) -> String {
+pub(crate) fn nmea_timestamp(time: SystemTime) -> String {
     let mut stamp = DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Micros, true);
     stamp.remove(stamp.len() - 2);
     stamp
@@ -445,38 +445,47 @@ impl NmeaSentences {
             discarded += sentence.len();
             sentence.clear();
         }
-        for byte in record.bytes {
-            match byte {
-                b'$' | b'!' => {
-                    discarded += sentence.len();
-                    sentence.clear();
-                    sentence.push(byte);
-                }
-                b'\n' if !sentence.is_empty() => {
-                    sentence.push(byte);
-                    output.push(Record {
-                        time: record.time,
-                        elapsed_ms: record.elapsed_ms,
-                        direction: record.direction,
-                        bytes: std::mem::take(sentence),
-                        gap: false,
-                    });
-                }
-                b'\r' | 32..=126
-                    if !sentence.is_empty()
-                        && sentence.len() < MAX_SENTENCE
-                        && !sentence.ends_with(b"\r") =>
-                {
-                    sentence.push(byte);
-                }
-                _ => {
-                    discarded += sentence.len() + 1;
-                    sentence.clear();
-                }
-            }
-        }
+        discarded += assemble_nmea(sentence, &record.bytes, |bytes| {
+            output.push(Record {
+                time: record.time,
+                elapsed_ms: record.elapsed_ms,
+                direction: record.direction,
+                bytes,
+                gap: false,
+            });
+        });
         (output, discarded as u64)
     }
+}
+
+/// Adds `bytes` to one source's partial NMEA 0183 `sentence`, from `$` or
+/// `!` through the line feed. Calls `done` with each sentence completed.
+/// Returns the number of bytes left out because they were not part of one.
+pub(crate) fn assemble_nmea(sentence: &mut Vec<u8>, bytes: &[u8], mut done: impl FnMut(Vec<u8>)) -> usize {
+    let mut discarded = 0;
+    for &byte in bytes {
+        match byte {
+            b'$' | b'!' => {
+                discarded += sentence.len();
+                sentence.clear();
+                sentence.push(byte);
+            }
+            b'\n' if !sentence.is_empty() => {
+                sentence.push(byte);
+                done(std::mem::take(sentence));
+            }
+            b'\r' | 32..=126
+                if !sentence.is_empty() && sentence.len() < MAX_SENTENCE && !sentence.ends_with(b"\r") =>
+            {
+                sentence.push(byte);
+            }
+            _ => {
+                discarded += sentence.len() + 1;
+                sentence.clear();
+            }
+        }
+    }
+    discarded
 }
 
 fn format_nmea(record: &Record, format: FileFormat, options: &NmeaExport) -> String {
@@ -574,7 +583,7 @@ fn open_capture(path: PathBuf) -> io::Result<(File, PathBuf)> {
 }
 
 #[cfg(windows)]
-fn available(path: &Path) -> io::Result<u64> {
+pub(crate) fn available(path: &Path) -> io::Result<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -596,7 +605,7 @@ fn available(path: &Path) -> io::Result<u64> {
 }
 
 #[cfg(unix)]
-fn available(path: &Path) -> io::Result<u64> {
+pub(crate) fn available(path: &Path) -> io::Result<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();

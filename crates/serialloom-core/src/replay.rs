@@ -71,6 +71,18 @@ fn decode_line(format: ReplayFormat, line: &str) -> io::Result<Vec<u8>> {
     Ok([sentence.as_bytes(), b"\r\n"].concat())
 }
 
+/// A record's time: milliseconds, or a date and time such as
+/// `2026-12-16T09:10:12.34500Z`, as recordings and NMEA captures write it.
+fn timestamp_ms(time: &str) -> io::Result<u64> {
+    if let Ok(ms) = time.parse::<u64>() {
+        return Ok(ms);
+    }
+    chrono::DateTime::parse_from_rfc3339(time)
+        .ok()
+        .and_then(|time| u64::try_from(time.timestamp_millis()).ok())
+        .ok_or_else(|| invalid("invalid timestamp: expected milliseconds or a UTC date and time"))
+}
+
 fn open_capture(path: &str) -> io::Result<BufReader<File>> {
     if !std::fs::metadata(path)?.is_file() {
         return Err(invalid("expected a regular replay file"));
@@ -193,9 +205,7 @@ pub fn run(
                 let (time, data) = line
                     .split_once('\t')
                     .ok_or_else(|| invalid("expected milliseconds<TAB>data"))?;
-                let ms = time
-                    .parse::<u64>()
-                    .map_err(|_| invalid("invalid millisecond timestamp"))?;
+                let ms = timestamp_ms(time)?;
                 if ms < previous_ms {
                     return Err(invalid("capture timestamps must be in increasing order"));
                 }
@@ -294,6 +304,14 @@ mod tests {
                 &b"800\t$A\n840\t$B\n"[..],
                 vec![b"$A\r\n".to_vec(), b"$B\r\n".to_vec()],
                 40,
+            ),
+            (
+                // As a recording or an NMEA capture writes it (discussion #28).
+                ReplayFormat::Nmea0183,
+                true,
+                &b"2026-12-16T09:10:12.30000Z\t$A\r\n2026-12-16T09:10:12.35000Z\t$B\r\n"[..],
+                vec![b"$A\r\n".to_vec(), b"$B\r\n".to_vec()],
+                50,
             ),
             (
                 ReplayFormat::Nmea2000,

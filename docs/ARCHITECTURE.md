@@ -39,7 +39,7 @@ Every connection is a **hub**: a list of endpoints plus a routing rule. Endpoint
 | Bridge | exactly two endpoints, both ways | COM ↔ TCP, or a virtual null-modem pair |
 | Bus | everyone → everyone else | RS-485-style multidrop |
 
-Endpoint types: `serial` (real port), `virtual` (control side of a SerialLoom port), `tcpServer`, `tcpClient`, `udp`, and `replay` (a file played back, or the NMEA 0183 or NMEA 2000 GPS simulator).
+Endpoint types: `serial` (real port), `virtual` (control side of a SerialLoom port), `tcpServer`, `tcpClient`, `udp`, `replay` (a file played back, or the NMEA 0183 or NMEA 2000 GPS simulator), and `log` (records what it receives into files).
 
 A running hub starts two threads per endpoint. The reader owns the connection: it opens the port, reconnects after errors and reads. Each read goes into a queue for every target endpoint, and that endpoint's writer thread writes it out. There is no central router thread, and a target that reads slowly only fills its own queue (64 KB), so the other targets keep getting data.
 
@@ -52,6 +52,8 @@ A `replay` endpoint only sends. For a file, `replay.rs` plays raw bytes at a set
 ## Traffic capture
 
 Right-clicking a link opens a trace window or records the link's traffic to a file (`capture.rs`). A capture can be armed before the connection starts, so it sees the first bytes. It stops after 10 minutes, caps each file at 128 MB and keeps 20 GB free on the disk. A file recording can also fill the trace window (live preview).
+
+For longer recordings there is the `log` endpoint (`filelog.rs`, discussion #28): it records what the connection sends it for as long as the connection runs, as NMEA 0183 sentences (kept apart per sending endpoint, optionally with UTC times) or raw bytes. With `direction: both` the hub also sends it every other endpoint's data, whatever the routing, and each line is marked RX (from the master) or TX with the sending endpoint. Files are named after the local date and time they start at; a new one starts daily, hourly or at a size limit. It never deletes files and pauses while the disk has less than 1 GB free.
 
 In NMEA 0183 mode, sentences are reassembled for each direction, from `$` or `!` through the line feed. Each carries the time of the read that completed it. Bytes outside sentences are left out and counted, and a sentence interrupted by dropped records is never joined to what follows.
 

@@ -47,6 +47,8 @@ enum Writer {
     /// A SerialLoom virtual port.
     Channel(Arc<dyn ControlChannel>),
     Udp(crate::udp::UdpWriter),
+    /// Files that record what arrives (discussion #28).
+    Log(crate::filelog::FileLog),
 }
 
 impl Writer {
@@ -57,6 +59,7 @@ impl Writer {
         match self {
             Writer::Stream(w) => w.write(data),
             Writer::Udp(_) => unreachable!("UDP writes use datagram framing"),
+            Writer::Log(_) => unreachable!("recordings keep each source's sentences apart"),
             Writer::Channel(c) if hold => c.write(data),
             Writer::Channel(c) => c.write_now(data),
         }
@@ -76,6 +79,8 @@ struct Counters {
     /// succeeds again.
     warning: Mutex<Option<String>>,
     line: Mutex<Option<LineStatus>>,
+    /// A recording endpoint's current file.
+    file: Mutex<Option<String>>,
 }
 
 impl Counters {
@@ -89,6 +94,7 @@ impl Counters {
             last_error: self.last_error.lock().clone(),
             warning: self.warning.lock().clone(),
             line: self.line.lock().clone(),
+            file: self.file.lock().clone(),
         }
     }
 
@@ -345,6 +351,11 @@ struct Shared {
     /// Not UDP either: datagrams nobody reads in time are lost.
     holdable: Vec<bool>,
     sources_only: Vec<bool>,
+    /// Per endpoint: a recording that gets every endpoint's data, whatever
+    /// the routing (discussion #28, both directions).
+    taps: Vec<bool>,
+    /// Per endpoint: its name, as recordings mark lines with it.
+    labels: Vec<String>,
     outboxes: Vec<Outbox>,
     counters: Vec<Counters>,
     monitor: Mutex<Monitor>,
@@ -378,7 +389,13 @@ impl Shared {
 
         let hold = self.holdable[src];
         let mut payload = None;
-        for target in route_targets(self.kind, self.outboxes.len(), src) {
+        let mut targets = route_targets(self.kind, self.outboxes.len(), src);
+        for (tap, _) in self.taps.iter().enumerate().filter(|(_, tap)| **tap) {
+            if tap != src && !targets.contains(&tap) {
+                targets.push(tap);
+            }
+        }
+        for target in targets {
             if self.sources_only[target] {
                 continue;
             }
@@ -443,6 +460,17 @@ impl Shared {
 
         let (written, dropped, error) = match &mut *writer.lock() {
             Writer::Udp(writer) => writer.send(source, &data, |bytes| self.record(idx, Direction::Tx, bytes)),
+            Writer::Log(log) => {
+                let result = log.write(source, &data);
+                *counters.file.lock() = log.file_name();
+                match result {
+                    Ok(()) => {
+                        self.record(idx, Direction::Tx, &data);
+                        (data.len(), 0, None)
+                    }
+                    Err(error) => (0, data.len(), Some(error)),
+                }
+            }
             writer => {
                 let (written, error) = write_with_deadline(writer, &data, hold, |bytes| {
                     self.record(idx, Direction::Tx, bytes)
@@ -661,6 +689,14 @@ impl HubRuntime {
                     _ => false,
                 })
                 .collect(),
+            taps: endpoints
+                .iter()
+                .map(|e| {
+                    matches!(e, EndpointSpec::Log { settings }
+                        if settings.direction == crate::model::LogDirection::Both)
+                })
+                .collect(),
+            labels: endpoints.iter().map(EndpointSpec::label).collect(),
             holdable: endpoints
                 .iter()
                 .map(|e| !matches!(e, EndpointSpec::Serial { .. } | EndpointSpec::Udp { .. }))
@@ -696,6 +732,16 @@ impl HubRuntime {
                 endpoints.iter().map(idle_lines).collect(),
             )),
         });
+
+        // Recordings are ready before any endpoint starts sending, so they
+        // miss nothing; one whose folder is missing tries again in its thread.
+        for (idx, ep) in endpoints.iter().enumerate() {
+            if let EndpointSpec::Log { settings } = ep
+                && let Ok(log) = crate::filelog::FileLog::new(settings, shared.labels.clone())
+            {
+                shared.attach(idx, Writer::Log(log));
+            }
+        }
 
         let mut threads = Vec::with_capacity(2 * count);
         for (idx, ep) in endpoints.into_iter().enumerate() {
@@ -830,8 +876,44 @@ fn run_endpoint(idx: usize, spec: EndpointSpec, driver: &Arc<dyn PortDriver>, sh
             }
         }
         EndpointSpec::Virtual { port, .. } => virtual_loop(idx, port, driver.as_ref(), &shared),
+        EndpointSpec::Log { settings } => log_loop(idx, settings, &shared),
     }
     shared.detach(idx);
+}
+
+/// A recording endpoint: its writer does the work; this waits for its
+/// folder (a drive may be missing), writes out lines left unfinished, and
+/// waits for the hub to stop.
+fn log_loop(idx: usize, settings: &crate::model::LogSettings, shared: &Shared) {
+    let counters = &shared.counters[idx];
+    let attached = || shared.outboxes[idx].state.lock().writer.clone();
+    while !shared.stopped() && attached().is_none() {
+        match crate::filelog::FileLog::new(settings, shared.labels.clone()) {
+            Ok(log) => {
+                shared.attach(idx, Writer::Log(log));
+                break;
+            }
+            Err(error) => {
+                counters.set_error(format!("cannot record to {}: {error}", settings.folder.trim()));
+                shared.sleep(RETRY_DELAY);
+            }
+        }
+    }
+    // Only raw bytes recorded both ways wait for a line end.
+    let lines = settings.format == crate::model::LogFormat::Raw
+        && settings.direction == crate::model::LogDirection::Both;
+    while !shared.stopped() {
+        shared.sleep(Duration::from_millis(if lines { 50 } else { 500 }));
+        if let Some(writer) = attached().filter(|_| lines)
+            && let Writer::Log(log) = &mut *writer.lock()
+        {
+            if let Err(error) = log.flush_idle(crate::filelog::LINE_IDLE) {
+                counters.set_warning(&error);
+            }
+            *counters.file.lock() = log.file_name();
+        }
+    }
+    *counters.file.lock() = None;
 }
 
 // ---------------------------------------------------------------------------
@@ -1424,6 +1506,8 @@ mod tests {
             stop: AtomicBool::new(false),
             holdable,
             sources_only: vec![false; n],
+            taps: vec![false; n],
+            labels: (0..n).map(|i| format!("COM{}", i + 1)).collect(),
             outboxes: (0..n).map(|_| Outbox::default()).collect(),
             counters: (0..n).map(|_| Counters::default()).collect(),
             monitor: Mutex::new(Monitor::default()),

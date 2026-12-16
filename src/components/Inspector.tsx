@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Activity, Eraser, Pause, Pencil, Play, Plus, Square, Trash, X } from "lucide-react";
 import clsx from "clsx";
 import { useStore } from "../store";
-import { api } from "../lib/api";
+import { api, errorText, inTauri, revealFile } from "../lib/api";
 import {
   HUB_COLOR, hubLabel, ascii, endpointSubtitle, endpointTitle, formatBytes, formatRate, hex, lineTargets, speedMismatch,
 } from "../lib/format";
@@ -38,7 +38,7 @@ function Shell({ children, onClose }: { children: React.ReactNode; onClose: () =
 }
 
 function HubInspector({ hub }: { hub: HubView }) {
-  const { run, rates, openDialog, select } = useStore();
+  const { run, rates, openDialog, select, toast } = useStore();
   const t = useT();
   const { spec, status } = hub;
   const color = HUB_COLOR[spec.kind];
@@ -207,6 +207,17 @@ function HubInspector({ hub }: { hub: HubView }) {
                       program={status.running && st?.peerOpen ? st.line : null}
                       ports={linePorts.join(", ")}
                     />
+                  )}
+                  {e.spec.kind === "log" && status.running && st?.file && (
+                    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-ink-400">
+                      <span className="min-w-0 truncate font-mono" title={st.file}>{st.file}</span>
+                      {inTauri && (
+                        <button className="btn-ghost shrink-0 px-1.5 py-0.5 text-[11px]"
+                          onClick={() => revealFile(st.file!).catch((error) => toast("error", errorText(error)))}>
+                          {t("log.show")}
+                        </button>
+                      )}
+                    </div>
                   )}
                   {err && <p className="mt-1.5 text-[11px] break-words text-rose-300">{err}</p>}
                   {warning && <p className="mt-1.5 text-[11px] break-words text-amber-300">{warning}</p>}

@@ -242,7 +242,7 @@ Responses look like `{"ok": true, "result": …}` or `{"ok": false, "error": "�
 | `listHubs` | | connections with live status |
 | `getHub` | `id` | one connection |
 | `createPair` | `a`, `b` (default `COM#`), `name`?, `autostart` (default false) | the new connection, started |
-| `createHub` | `request`: `name`, `kind` (`split`, `join`, `bridge`, `bus`), `master` and `members` endpoints (`serial`, `virtual`, `newVirtual`, `tcpServer`, `tcpClient`, `udp`, `replay`), `autostart`, `start`; see [Connecting real hardware](#connecting-real-hardware) and [GPS simulator](#gps-simulator) | the new connection |
+| `createHub` | `request`: `name`, `kind` (`split`, `join`, `bridge`, `bus`), `master` and `members` endpoints (`serial`, `virtual`, `newVirtual`, `tcpServer`, `tcpClient`, `udp`, `replay`, `log`), `autostart`, `start`; see [Connecting real hardware](#connecting-real-hardware) and [GPS simulator](#gps-simulator) | the new connection |
 | `startHub`, `stopHub` | `id` | the connection |
 | `updateHub` | `id`, `name`?, `autostart`? | the connection |
 | `deleteHub` | `id`, `removeVirtualPorts` (default true) | nothing |
@@ -314,6 +314,30 @@ Numbers in `gps` are strings, as typed in the app. Only the first four fields ar
   "gps": {"latitude": "48.8584", "longitude": "2.2945", "course": "180", "speed": "12", "fix": "dgps",
     "sentences": ["RMC", "GGA", "GSA", "GSV", "ZDA"]}}
 ```
+
+### Recording to files
+
+A `log` endpoint records everything the connection sends it into files, for as long as the connection runs ([#28](https://github.com/RahulP5/SerialLoom/discussions/28)). This split shares a GPS on COM3 with two programs and records its NMEA 0183, one file per day:
+
+```json
+{"command": "createHub", "request": {"name": "GPS", "kind": "split", "autostart": true, "start": true,
+  "master": {"kind": "serial", "port": "COM3", "settings": {"baudRate": 4800, "dataBits": 8, "parity": "none",
+    "stopBits": "one", "flowControl": "none"}},
+  "members": [{"kind": "newVirtual", "name": "COM20"}, {"kind": "newVirtual", "name": "COM21"},
+    {"kind": "log", "settings": {"folder": "C:\\Users\\me\\Documents\\GPS", "prefix": "gps"}}]}}
+```
+
+| Field | Default | Values |
+|---|---|---|
+| `folder` | required | an absolute folder; while it is missing (an unplugged drive), the endpoint reports an error and tries again |
+| `prefix` | required | start of each file name, 1–64 characters, none of `< > : " / \ \| ? *`; the local date and time follow it: `gps_2026-12-16_08-00-00.nmea` |
+| `format` | `nmea0183` | `nmea0183`: complete sentences, one per line, other bytes left out (`.nmea`); `raw`: every byte as received (`.log`) |
+| `direction` | `received` | `received`: what the connection's routing sends it, like any other endpoint (in a split: what the master sends); `both`: every endpoint's data, each line marked `RX` (from the master, such as the device) or `TX` (from another endpoint, such as a program) and the endpoint's name, separated by tabs. Raw bytes recorded both ways become text lines: time, `RX`/`TX`, endpoint, then the bytes with `\r`, `\n`, `\t`, `\\` and `\xHH` escapes; a line ends at each line feed, after 100 ms without more bytes from that endpoint, or at 4096 bytes |
+| `timestamp` | `false` | `nmea0183` only: each line starts with the sentence's UTC time and a tab, such as `2026-12-16T08:00:01.25000Z` |
+| `rotation` | `daily` | when a new file starts: `daily` (local midnight), `hourly`, or `never`; a new file also starts each time the connection starts |
+| `maxFileMb` | `0` | a new file starts before one grows past this many MB (1,000,000 bytes); `0` means no limit, at most 100000 |
+
+Files are never deleted. While the disk has less than 1 GB free, recording pauses and the endpoint reports why. `listHubs` shows the file being written as the endpoint's `file`. A file with timestamps (and `direction: received`) plays back at its original pace in a `replay` endpoint with `"format": "nmea0183"` and `"timestamped": true`.
 
 ### Trying it without the app
 

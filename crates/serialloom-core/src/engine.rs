@@ -602,6 +602,11 @@ impl Engine {
                         settings.path = settings.path.trim().into();
                         (EndpointSpec::Replay { settings }, false)
                     }
+                    EndpointRequest::Log { mut settings } => {
+                        settings.folder = settings.folder.trim().into();
+                        settings.prefix = settings.prefix.trim().into();
+                        (EndpointSpec::Log { settings }, false)
+                    }
                     EndpointRequest::NewVirtual { lines, .. } => {
                         let port = created.next().expect("one port per request").name;
                         (EndpointSpec::Virtual { port, lines }, true)
@@ -716,6 +721,9 @@ fn validate_request(r: &EndpointRequest) -> Result<()> {
             .map_err(|error| Error::Invalid(error.to_string())),
         EndpointRequest::Replay { settings } => {
             crate::replay::validate(settings).map_err(|error| Error::Invalid(error.to_string()))
+        }
+        EndpointRequest::Log { settings } => {
+            crate::filelog::validate(settings).map_err(|error| Error::Invalid(error.to_string()))
         }
         EndpointRequest::TcpClient { address } => {
             let a = address.trim();

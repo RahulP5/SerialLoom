@@ -4,9 +4,9 @@ import { inTauri } from "../../lib/api";
 import { Trash } from "lucide-react";
 import { useStore } from "../../store";
 import {
-  DEFAULT_SERIAL, DEFAULT_GPS, FILE_FORMATS, GPS_FIXES, NMEA_SENTENCES, SOURCE_FORMATS, isGps, withGpsDefaults,
-  type GpsFix, type GpsSettings, type SourceFormat, type EndpointRequest, type ReplayFormat, type ReplaySettings,
-  type SerialSettings,
+  DEFAULT_SERIAL, DEFAULT_GPS, FILE_FORMATS, GPS_FIXES, MAX_LOG_FILE_MB, NMEA_SENTENCES, SOURCE_FORMATS, isGps,
+  withGpsDefaults, type GpsFix, type GpsSettings, type SourceFormat, type EndpointRequest, type LogRotation,
+  type LogSettings, type ReplayFormat, type ReplaySettings, type SerialSettings,
 } from "../../lib/types";
 import { useT, type MessageKey } from "../../i18n";
 
@@ -25,7 +25,7 @@ export function replaySource(format: ReplayFormat): EndpointRequest {
   } };
 }
 
-const KINDS: Kind[] = ["newVirtual", "virtual", "serial", "tcpServer", "tcpClient", "udp", ...SOURCE_FORMATS];
+const KINDS: Kind[] = ["newVirtual", "virtual", "serial", "tcpServer", "tcpClient", "udp", ...SOURCE_FORMATS, "log"];
 
 export function defaultFor(kind: Kind, firstFree?: string): EndpointRequest {
   switch (kind) {
@@ -45,6 +45,11 @@ export function defaultFor(kind: Kind, firstFree?: string): EndpointRequest {
       return { kind, address: "192.168.1.20:4001" };
     case "udp":
       return { kind, settings: { bind: "127.0.0.1:10110", destination: "", receive: true, framing: "raw" } };
+    case "log":
+      return { kind, settings: {
+        folder: "", prefix: "serialloom", format: "nmea0183", direction: "received", timestamp: false,
+        rotation: "daily", maxFileMb: 0,
+      } };
   }
 }
 
@@ -158,6 +163,9 @@ export function EndpointEditor({
             </label>
           )}
         </div>
+      )}
+      {value.kind === "log" && (
+        <LogSettingsRow value={value.settings} onChange={(settings) => onChange({ kind: "log", settings })} />
       )}
       {value.kind === "replay" && (
         <ReplaySettingsRow value={value.settings} onChange={(settings) => onChange({ kind: "replay", settings })} />
@@ -328,6 +336,87 @@ function ReplaySettingsRow({ value, onChange }: {
       {value.timestamped && <p className="text-xs text-ink-400">
         {t(value.format === "nmea2000" ? "replay.hexFormat" : "replay.textFormat")}
       </p>}
+    </div>
+  );
+}
+
+const ROTATIONS: LogRotation[] = ["daily", "hourly", "never"];
+
+/** Discussion #28: where and how a recording endpoint writes its files. */
+function LogSettingsRow({ value, onChange }: {
+  value: LogSettings;
+  onChange: (settings: LogSettings) => void;
+}) {
+  const t = useT();
+  const { toast } = useStore();
+  const set = <K extends keyof LogSettings>(key: K, v: LogSettings[K]) => onChange({ ...value, [key]: v });
+  const now = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}_` +
+    `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`;
+  const example = `${value.prefix.trim() || "…"}_${stamp}.${value.format === "raw" ? "log" : "nmea"}`;
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="flex gap-2">
+        <input className="input min-w-0 flex-1 font-mono" aria-label={t("log.folder")}
+          placeholder={t("log.folder")} value={value.folder} spellCheck={false}
+          onChange={(event) => set("folder", event.target.value)} />
+        {inTauri && <button type="button" className="btn-outline" onClick={async () => {
+          try {
+            const folder = await open({ multiple: false, directory: true });
+            if (typeof folder === "string") set("folder", folder);
+          } catch (error) {
+            toast("error", String(error));
+          }
+        }}>{t("replay.browse")}</button>}
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-xs">
+          {t("log.prefix")}
+          <input className="input w-40 font-mono" value={value.prefix} spellCheck={false} maxLength={64}
+            onChange={(event) => set("prefix", event.target.value)} />
+        </label>
+        <span className="font-mono text-[11px] text-ink-400" title={t("log.exampleTip")}>{example}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-xs">
+          {t("replay.format")}
+          <select className="input w-auto" value={value.format}
+            onChange={(event) => onChange({ ...value, format: event.target.value === "raw" ? "raw" : "nmea0183",
+              timestamp: event.target.value === "raw" ? false : value.timestamp })}>
+            <option value="nmea0183">{t("editor.nmea0183")}</option>
+            <option value="raw">{t("replay.raw")}</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-xs" title={t("log.directionTip")}>
+          {t("log.direction")}
+          <select className="input w-auto" value={value.direction}
+            onChange={(event) => set("direction", event.target.value === "both" ? "both" : "received")}>
+            <option value="received">{t("log.direction.received")}</option>
+            <option value="both">{t("log.direction.both")}</option>
+          </select>
+        </label>
+        {value.format === "nmea0183" && (
+          <label className="flex items-center gap-2 text-xs" title={t("log.timestampTip")}>
+            <input type="checkbox" checked={value.timestamp}
+              onChange={(event) => set("timestamp", event.target.checked)} />
+            {t("log.timestamp")}
+          </label>
+        )}
+        <label className="flex items-center gap-2 text-xs">
+          {t("log.rotation")}
+          <select className="input w-auto" value={value.rotation}
+            onChange={(event) => set("rotation", event.target.value as LogRotation)}>
+            {ROTATIONS.map((rotation) => <option key={rotation} value={rotation}>{t(`log.rotation.${rotation}`)}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-xs" title={t("log.maxSizeTip")}>
+          {t("log.maxSize")}
+          <input type="number" className="input w-24" min={0} max={MAX_LOG_FILE_MB} step={1} value={value.maxFileMb}
+            onChange={(event) => set("maxFileMb", Math.max(0, Math.floor(Number(event.target.value) || 0)))} />
+        </label>
+      </div>
+      <p className="text-[11px] text-ink-400">{t("log.note")}</p>
     </div>
   );
 }

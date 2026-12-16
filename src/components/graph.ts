@@ -4,7 +4,7 @@ import type { EndpointStatus, HubEndpoint, HubView, PortInfo, PortKind } from ".
 import { isGps } from "../lib/types";
 import { endpointSubtitle, endpointTitle, HUB_COLOR } from "../lib/format";
 
-export type EndpointIcon = PortKind | "tcp" | "replay" | "gps";
+export type EndpointIcon = PortKind | "tcp" | "replay" | "gps" | "log";
 
 export interface EndpointNodeData extends Record<string, unknown> {
   title: string;
@@ -60,6 +60,7 @@ const GAP = 72;
 function iconFor(e: HubEndpoint, ports: PortInfo[]): EndpointIcon {
   if (e.spec.kind === "replay") return isGps(e.spec.settings.format) ? "gps" : "replay";
   if (e.spec.kind === "virtual") return "virtual";
+  if (e.spec.kind === "log") return "log";
   if (e.spec.kind !== "serial") return "tcp";
   const name = e.spec.port.toUpperCase();
   return ports.find((p) => p.name.toUpperCase() === name)?.kind ?? "unknown";

@@ -221,6 +221,68 @@ pub struct ReplaySettings {
     pub lines_per_cycle: u32,
 }
 
+/// How a recording endpoint writes what it receives.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogFormat {
+    /// NMEA 0183 sentences, one per line; other bytes are left out.
+    #[default]
+    Nmea0183,
+    /// Every byte as received.
+    Raw,
+}
+
+/// When a recording endpoint starts its next file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogRotation {
+    /// At local midnight.
+    #[default]
+    Daily,
+    /// At the start of each local hour.
+    Hourly,
+    /// Only when the file reaches its size limit, or the connection starts.
+    Never,
+}
+
+/// What a recording endpoint records.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogDirection {
+    /// What the connection's routing sends it, as to any other endpoint
+    /// (in a split: what the master sends).
+    #[default]
+    Received,
+    /// Everything any endpoint of the connection sends, each line marked RX
+    /// (from the master, such as the device) or TX (from another endpoint,
+    /// such as a program) and with the endpoint it came from.
+    Both,
+}
+
+/// Discussion #28: records everything a connection sends to it into files,
+/// for as long as the connection runs, such as a GPS's NMEA for a logbook.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogSettings {
+    /// Absolute folder the files go to.
+    pub folder: String,
+    /// Start of each file name; the local date and time follow it.
+    pub prefix: String,
+    #[serde(default)]
+    pub format: LogFormat,
+    #[serde(default)]
+    pub direction: LogDirection,
+    /// NMEA 0183: each sentence starts with its UTC time and a tab.
+    #[serde(default)]
+    pub timestamp: bool,
+    #[serde(default)]
+    pub rotation: LogRotation,
+    /// A new file starts before one grows past this many MB (1 MB = 1,000,000
+    /// bytes); 0 means no limit.
+    #[serde(default)]
+    pub max_file_mb: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UdpSettings {
@@ -291,6 +353,10 @@ pub enum EndpointSpec {
     Replay {
         settings: ReplaySettings,
     },
+    /// Records what it receives into files; sends nothing.
+    Log {
+        settings: LogSettings,
+    },
 }
 
 impl EndpointSpec {
@@ -312,6 +378,10 @@ impl EndpointSpec {
                 ReplayFormat::Gps2000 => "NMEA 2000 simulator".into(),
                 _ => settings.path.clone(),
             },
+            EndpointSpec::Log { settings } => {
+                let folder = settings.folder.trim_end_matches(['\\', '/']);
+                format!("{folder}{}{}_…", std::path::MAIN_SEPARATOR, settings.prefix)
+            }
         }
     }
 
@@ -425,6 +495,9 @@ pub enum EndpointRequest {
     Replay {
         settings: ReplaySettings,
     },
+    Log {
+        settings: LogSettings,
+    },
     NewVirtual {
         /// `COM20`, or `COM#` to pick the next free number.
         name: String,
@@ -476,6 +549,9 @@ pub struct EndpointStatus {
     /// For virtual ports: the line settings the program on the COM side chose.
     #[serde(default)]
     pub line: Option<LineStatus>,
+    /// For recording endpoints: the file being written now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// Line settings a program set on a virtual port (with `SetCommState` or

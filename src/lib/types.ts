@@ -69,6 +69,28 @@ export interface ReplaySettings {
   linesPerCycle: number;
 }
 
+export type LogFormat = "nmea0183" | "raw";
+export type LogRotation = "daily" | "hourly" | "never";
+/** `both`: every endpoint's data, marked RX (from the master) or TX (from another endpoint). */
+export type LogDirection = "received" | "both";
+
+/** Discussion #28: records what a connection sends it into files, as long as it runs. */
+export interface LogSettings {
+  /** Absolute folder. */
+  folder: string;
+  /** Start of each file name; the local date and time follow it. */
+  prefix: string;
+  format: LogFormat;
+  direction: LogDirection;
+  /** NMEA 0183: each sentence starts with its UTC time and a tab. */
+  timestamp: boolean;
+  rotation: LogRotation;
+  /** A new file starts before one grows past this (1 MB = 1,000,000 bytes); 0: no limit. */
+  maxFileMb: number;
+}
+
+export const MAX_LOG_FILE_MB = 100_000;
+
 export interface UdpSettings {
   bind: string;
   destination: string;
@@ -91,7 +113,8 @@ export type EndpointSpec =
   | { kind: "tcpServer"; bind: string }
   | { kind: "tcpClient"; address: string }
   | { kind: "udp"; settings: UdpSettings }
-  | { kind: "replay"; settings: ReplaySettings };
+  | { kind: "replay"; settings: ReplaySettings }
+  | { kind: "log"; settings: LogSettings };
 
 export type EndpointRequest = EndpointSpec | { kind: "newVirtual"; name: string; lines?: ControlLines };
 
@@ -124,6 +147,8 @@ export interface EndpointStatus {
   warning?: string | null;
   /** Virtual ports: the line settings the program chose (null while no program has the port open). */
   line?: LineStatus | null;
+  /** Recording endpoints: the file being written now. */
+  file?: string | null;
 }
 
 export interface LineStatus {

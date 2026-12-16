@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { t } from "../i18n";
 import { api, errorText, inTauri } from "./api";
 import { HUB_KINDS } from "./format";
-import { DEFAULT_GPS, GPS_FIXES, NMEA_SENTENCES, REPLAY_FORMATS, isGps } from "./types";
+import { DEFAULT_GPS, GPS_FIXES, MAX_LOG_FILE_MB, NMEA_SENTENCES, REPLAY_FORMATS, isGps } from "./types";
 import type { ControlLines, GpsSettings, NmeaSentence, ReplayFormat, CreateHubRequest, EndpointSpec, HubKind, HubSpec } from "./types";
 
 type Position = { x: number; y: number };
@@ -84,6 +84,19 @@ function endpoint(value: unknown): EndpointSpec {
           (framing !== "raw" && framing !== "nmea0183") ||
           (!receive && !destination.trim())) return invalid();
       return { kind: "udp", settings: { bind: textValue(bind), destination: destination.trim(), receive, framing } };
+    }
+    case "log": {
+      const {
+        folder, prefix, format = "nmea0183", direction = "received", timestamp = false, rotation = "daily", maxFileMb = 0,
+      } = record(e.settings);
+      if ((format !== "nmea0183" && format !== "raw") || (direction !== "received" && direction !== "both") ||
+          typeof timestamp !== "boolean" ||
+          (rotation !== "daily" && rotation !== "hourly" && rotation !== "never") ||
+          typeof maxFileMb !== "number" || !Number.isInteger(maxFileMb) || maxFileMb < 0 ||
+          maxFileMb > MAX_LOG_FILE_MB) return invalid();
+      return { kind: "log", settings: {
+        folder: textValue(folder), prefix: textValue(prefix), format, direction, timestamp, rotation, maxFileMb,
+      } };
     }
     case "replay": {
       const settings = record(e.settings);

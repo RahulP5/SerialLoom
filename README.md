@@ -40,6 +40,7 @@ Many tools, from navigation software to PLC programmers, talk to devices over se
 | **UDP** | Send and receive datagrams, as raw bytes or one NMEA 0183 sentence per datagram, the way many navigation and logging programs share data. Listens on this PC only unless you choose another address. |
 | **GPS simulator** | Stand in for a GPS receiver: NMEA 0183 (RMC, GGA, GLL, GSA, GSV, VTG, ZDA, HDT) or NMEA 2000 in Actisense format, fixed or moving, with any fix quality, and changeable while it runs. Test navigation software without hardware. |
 | **File replay** | Play raw bytes, NMEA 0183 sentences or Actisense NMEA 2000 records from a file into a connection, at a set rate or with the recorded timing, once or in a loop. |
+| **Record to file** | Keep everything a connection carries in files for as long as it runs, for example a GPS's NMEA 0183 for a logbook next to the programs that use it live ([#28](https://github.com/RahulP5/SerialLoom/discussions/28)). One sentence per line, optionally with its UTC time, or raw bytes. Record what the device sends, or both directions with each line marked RX or TX and the port it came from, to log a program's conversation with a device. Files are named after the local date and time; a new one starts each day or hour, or at a size limit. File replay plays them back. |
 | **Live topology** | Drag ports onto the canvas, watch data flow, inspect bytes in the traffic monitor (ASCII or hex). Right-click a link for an interactive trace window, or to record its traffic to a file, as raw bytes or one NMEA 0183 sentence per line. |
 | **Any baud rate** | Programs pick any speed (300 to 12 Mbaud, standard or custom) and framing; the topology shows what each program chose. Virtual ports move data at full speed whatever the setting. Real ports use the speed you set for them. |
 | **Persistent** | Connections are saved and can start automatically with SerialLoom. *Backup* exports them, with your virtual ports and layout, to a JSON file and imports them again. |
@@ -67,7 +68,8 @@ SerialLoom shows a notice when a new version is out. To find out, it asks GitHub
 2. **Null-modem pair:** press *Virtual pair* in the toolbar. Open each of the two ports in a different program.
 3. **Serial over the network:** choose *Bridge*, pick your serial port as side A and *TCP server* `0.0.0.0:7000` as side B.
 4. **Simulate a GPS:** click *NMEA 0183 simulator* at the top of the Ports list, keep one output as a new virtual port such as `COM15`, and open that port in your navigation software. The scripts in [docs/examples/python](docs/examples/python) show what arrives.
-5. **From a script or test:** turn on *Settings > Automation*, then run `serialloom-cli pair COM41 COM42` to create a pair and `serialloom-cli delete COM41` to remove it again. [docs/AUTOMATION.md](docs/AUTOMATION.md) covers every command, connecting real hardware, test benches and CI, and the API for other languages.
+5. **Log a GPS all day:** in the split from step 1, add a *Record to file* output and choose a folder. Each day's NMEA goes to its own file, such as `gps_2026-12-16_08-00-00.nmea`, while your programs use the virtual ports.
+6. **From a script or test:** turn on *Settings > Automation*, then run `serialloom-cli pair COM41 COM42` to create a pair and `serialloom-cli delete COM41` to remove it again. [docs/AUTOMATION.md](docs/AUTOMATION.md) covers every command, connecting real hardware, test benches and CI, and the API for other languages.
 
 ## Build from source
 

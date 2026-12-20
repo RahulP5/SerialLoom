@@ -3206,7 +3206,7 @@ dependencies = [
 
 [[package]]
 name = "serialloom"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -3224,7 +3224,7 @@ dependencies = [
 
 [[package]]
 name = "serialloom-cli"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3234,7 +3234,7 @@ dependencies = [
 
 [[package]]
 name = "serialloom-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "chrono",
  "libc",

@@ -42,29 +42,29 @@ jobs:
           releaseBody: |
             **Virtual COM port manager for Windows** - create, pair, split, join and bridge serial ports with a live visual editor.
 
-            ### What's new in 0.5.1
-            Thanks to @ntamas (#23) and @eld400 (#20) for their code, and to @iz3atx for the suggestion (#26)!
+            ### What's new in 0.5.2
+            Thanks to @iz3atx (#29) and @awgithubaw (#28) for the suggestions!
 
-            #### New: RTS and DTR to the device
-            A program on a virtual port can now key a radio's PTT or reset a microcontroller through a split. Select the connection: in the inspector, each virtual port has **Pass to COMx: RTS DTR**. Turn on the lines that program should control on the real port. Both start off, because many programs raise both lines when they open a port.
-            - Changes reach the real port within about 30 ms and in order, so short pulses such as a reset are not lost. An Arduino resets when its program raises DTR, and an avrdude upload through a split works.
-            - A line that two programs pass on is on while either has it on. It goes off again when the program closes its port or the connection stops, so a radio does not stay keyed.
-            - Automation: `"lines"` on virtual ports in hub requests, and the new `setControlLines` command.
-            - Windows tells SerialLoom about a program's RTS change only with that program's next DTR or port settings change, so a program that switches only RTS does not key the device. DTR always works: where a program offers both for PTT, choose DTR. See [the limitations](https://github.com/RahulP5/SerialLoom/blob/main/docs/USB_PORTS.md#limitations).
+            #### New: a program's DTR can drive a device's RTS
+            Windows tells SerialLoom about a program's DTR changes at once, but about its RTS changes only with the next DTR or port settings change. Some devices, such as many radio PTT interfaces, react only to RTS. Now the program can use DTR and the device still gets RTS: select the connection, and in the inspector turn on **DTR → RTS** for the program's virtual port.
+            - The program's own RTS is then not used, so a program that raises RTS as it opens the port does not switch the device.
+            - **Invert** RTS or DTR for devices that expect the opposite level. An inverted line is on whenever no program turns it off, also while the program is closed: make sure the connected device can handle that.
+            - Everything is off until you turn it on, and takes effect while the connection runs.
+            - Automation: `rtsFromDtr`, `invertRts` and `invertDtr` in a virtual port's `"lines"`.
 
-            #### Fixed: slow writes to real serial ports
-            Data going to a real serial port could wait up to a few seconds while SerialLoom was reading from the same port, so a device behind a split or bridge seemed to answer late, or a program timed out. Writes now go out within about 25 ms: an echo from an Arduino through a split takes 19 ms.
-
-            #### Also new
-            - **Any baud rate on serial ports:** 1,000,000, 1,500,000 and 2,000,000 are in the list, and *Custom…* takes any other rate up to 12,000,000 (#23).
-            - **NMEA 0183 traces:** a traffic trace can show one NMEA 0183 sentence per line (also AIS sentences starting with `!`), *Record to file* shows a live preview, and a REC badge marks the link the capture was started from (#20).
-            - **Fixes:** a trace window reopened during a capture shows all of its settings; a link with live traffic shows one right-click menu, not two; the topology toolbar buttons no longer overlap in a narrow window or with the inspector open.
-            - Updated Tauri and other dependencies.
+            #### New: record a connection to files, all day
+            A traffic capture stops after 10 minutes. The new **Record to file** endpoint records for as long as the connection runs, for example a GPS's NMEA 0183 for a logbook next to the programs that use it live (#28).
+            - One NMEA 0183 sentence per line, optionally with its UTC time, or raw bytes.
+            - A new file each day or hour, or at a size you choose, named after its start, such as `gps_2026-12-16_08-00-00.nmea`.
+            - Record what the device sends, or both directions with each line marked RX or TX and its port.
+            - Files are never deleted. Recording pauses while the disk has less than 1 GB free, and carries on when an unplugged drive is back.
+            - *Play from file* plays recordings with UTC times back at their original pace.
 
             ### Highlights
             - Virtual COM ports that any program can open, with the COM numbers you choose (e.g. COM20)
             - Virtual null-modem pairs, port splitting and joining, and bridging serial ports to TCP and UDP
             - Programs on virtual ports can drive a real device's RTS and DTR, for radio PTT and microcontroller resets
+            - Records a connection's traffic to files for as long as it runs, one file per day or hour
             - GPS simulator (NMEA 0183 and NMEA 2000) for testing navigation software without a GPS receiver
             - Live topology canvas with throughput, plus a traffic monitor (ASCII / hex)
             - Ports come back with the same numbers when SerialLoom starts; deleting a port removes it from Windows

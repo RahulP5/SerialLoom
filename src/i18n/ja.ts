@@ -332,6 +332,13 @@ export const ja: Messages = {
   "inspector.linesTo": "{ports} に渡す:",
   "inspector.linesTip":
     "このポートのプログラムのどの制御線を {ports} に渡すか。たとえば無線機の PTT やマイコンのリセットに使います。多くのプログラムはポートを開くと両方の線をオンにするため、オンにするまでは渡しません。2 つのプログラムが渡す線は、どちらかがオンにしている間オンになります。プログラムが線をオンにしている間、点が点灯します。Windows はプログラムの RTS の変化を、次の DTR またはポート設定の変更と一緒にしか伝えません。プログラムがどちらも選べる場合は DTR を使ってください。",
+  "inspector.linesDtrToRtsTip":
+    "プログラムの DTR で {ports} の RTS をオン・オフします。プログラム自身の RTS は使いません。無線機の PTT など、RTS に反応する機器向けです。プログラム側は DTR を使うように設定してください。Windows はプログラムの DTR の変化をすぐに伝えますが、RTS の変化はすぐには伝えません。",
+  "inspector.linesInvert": "{ports} で反転:",
+  "inspector.linesInvertTip":
+    "逆のレベルを必要とする機器向けです。プログラムが線をオフにしている間、{ports} の線がオンになります。複数のプログラムが同じ線を使う場合、1 つで反転するとすべてに反転が適用されます。",
+  "inspector.linesInverted":
+    "反転中: プログラムがオフにしない限り、{ports} の {lines} はオンのままです。プログラムを閉じている間も同じです。接続した機器に問題がないことを確認してください。",
   "inspector.linesSaving": "制御線を保存しています",
   "inspector.dropped": "破棄",
   "inspector.droppedTip": "配信できませんでした",

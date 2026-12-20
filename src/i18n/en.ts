@@ -361,6 +361,13 @@ export const en = {
   "inspector.linesTo": "Pass to {ports}:",
   "inspector.linesTip":
     "Which control lines of the program on this port reach {ports}, for example to key a radio's PTT or reset a microcontroller. Off until you turn them on, because many programs raise both lines when they open a port. A line two programs pass on is on while either has it on. The dot lights while the program has the line on. Windows reports a program's RTS change only with its next DTR or port settings change: where a program offers both, use DTR.",
+  "inspector.linesDtrToRtsTip":
+    "Turns RTS of {ports} on and off with the program's DTR; the program's own RTS is not used. For devices that react to RTS, such as a radio's PTT: set the program to use DTR. Windows reports a program's DTR changes at once, its RTS changes not.",
+  "inspector.linesInvert": "Invert on {ports}:",
+  "inspector.linesInvertTip":
+    "For devices that expect the opposite level: the line on {ports} is on while the program has its line off. If several programs drive the line, inverting it for one inverts it for all.",
+  "inspector.linesInverted":
+    "Inverted: {lines} on {ports} is on whenever no program turns it off, also while the program is closed. Make sure the connected device can handle that.",
   "inspector.linesSaving": "Saving control lines",
   "inspector.dropped": "dropped",
   "inspector.droppedTip": "Could not be delivered",

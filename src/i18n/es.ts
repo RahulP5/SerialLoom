@@ -339,6 +339,13 @@ export const es: Messages = {
   "inspector.linesTo": "Pasar a {ports}:",
   "inspector.linesTip":
     "Qué líneas de control del programa en este puerto llegan a {ports}, por ejemplo para activar el PTT de una radio o reiniciar un microcontrolador. Desactivadas hasta que las active, porque muchos programas activan ambas líneas al abrir un puerto. Una línea que pasan dos programas está activa mientras cualquiera de ellos la tenga activa. El punto se enciende mientras el programa tiene la línea activa. Windows comunica un cambio de RTS de un programa solo con su siguiente cambio de DTR o de la configuración del puerto: si un programa ofrece ambas, use DTR.",
+  "inspector.linesDtrToRtsTip":
+    "Activa y desactiva RTS de {ports} con el DTR del programa; el RTS propio del programa no se usa. Para dispositivos que reaccionan a RTS, como el PTT de una radio: configure el programa para usar DTR. Windows comunica al instante los cambios de DTR de un programa, pero no los de RTS.",
+  "inspector.linesInvert": "Invertir en {ports}:",
+  "inspector.linesInvertTip":
+    "Para dispositivos que esperan el nivel contrario: la línea en {ports} está activa mientras el programa tiene la suya inactiva. Si varios programas controlan la línea, invertirla para uno la invierte para todos.",
+  "inspector.linesInverted":
+    "Invertido: {lines} en {ports} está activo siempre que ningún programa lo desactive, también con el programa cerrado. Asegúrese de que el dispositivo conectado lo admite.",
   "inspector.linesSaving": "Guardando las líneas de control",
   "inspector.dropped": "descartado",
   "inspector.droppedTip": "No se pudo entregar",

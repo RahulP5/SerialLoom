@@ -328,6 +328,13 @@ export const zhCN: Messages = {
   "inspector.linesTo": "传递到 {ports}：",
   "inspector.linesTip":
     "此端口上程序的哪些控制线传到 {ports}，例如用于电台的 PTT 或复位单片机。在您打开之前保持关闭，因为许多程序打开端口时会同时拉高这两条线。两个程序都传递的线，只要任一程序将其拉高就为高。程序拉高该线时，圆点会亮起。Windows 只会在程序下一次更改 DTR 或端口设置时一并报告其 RTS 变化：如果程序两者都支持，请使用 DTR。",
+  "inspector.linesDtrToRtsTip":
+    "用程序的 DTR 控制 {ports} 的 RTS 开关；不使用程序自身的 RTS。适用于响应 RTS 的设备，例如电台的 PTT：请将程序设为使用 DTR。Windows 会立即报告程序的 DTR 变化，但不会立即报告 RTS 变化。",
+  "inspector.linesInvert": "在 {ports} 上反转：",
+  "inspector.linesInvertTip":
+    "适用于需要相反电平的设备：程序将其线拉低时，{ports} 上的线为高。如果多个程序控制同一条线，对其中一个反转即对全部反转。",
+  "inspector.linesInverted":
+    "已反转：只要没有程序使其变低，{ports} 上的 {lines} 就保持为高，程序关闭时也是如此。请确认所连接的设备可以接受这种状态。",
   "inspector.linesSaving": "正在保存控制线",
   "inspector.dropped": "丢弃",
   "inspector.droppedTip": "无法送达",

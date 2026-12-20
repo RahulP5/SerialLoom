@@ -98,25 +98,30 @@ export interface UdpSettings {
   framing: "raw" | "nmea0183";
 }
 
-/** RTS and DTR: a program's output lines, or which of them a virtual port passes on. */
-export interface ControlLines {
+/** How the RTS and DTR of a virtual port's program drive those of the serial ports it sends to. */
+export interface LinePassing {
   rts: boolean;
   dtr: boolean;
+  /** The serial port's RTS follows the program's DTR, not its RTS. */
+  rtsFromDtr?: boolean;
+  /** The serial port's line is on while the program's is off. */
+  invertRts?: boolean;
+  invertDtr?: boolean;
 }
 
-export const NO_LINES: ControlLines = { rts: false, dtr: false };
+export const NO_LINES: LinePassing = { rts: false, dtr: false };
 
 export type EndpointSpec =
   | { kind: "serial"; port: string; settings: SerialSettings }
-  /** `lines`: the program's control lines that reach the serial ports this port sends to (absent: none). */
-  | { kind: "virtual"; port: string; lines?: ControlLines }
+  /** `lines`: how the program's control lines reach the serial ports this port sends to (absent: not at all). */
+  | { kind: "virtual"; port: string; lines?: LinePassing }
   | { kind: "tcpServer"; bind: string }
   | { kind: "tcpClient"; address: string }
   | { kind: "udp"; settings: UdpSettings }
   | { kind: "replay"; settings: ReplaySettings }
   | { kind: "log"; settings: LogSettings };
 
-export type EndpointRequest = EndpointSpec | { kind: "newVirtual"; name: string; lines?: ControlLines };
+export type EndpointRequest = EndpointSpec | { kind: "newVirtual"; name: string; lines?: LinePassing };
 
 export interface HubEndpoint {
   spec: EndpointSpec;

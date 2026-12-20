@@ -33,7 +33,7 @@ Many tools, from navigation software to PLC programmers, talk to devices over se
 | **Virtual COM ports** | Create `COM20`, `COM21`, … that any Windows program can open. Baud rate, timeouts, DTR/RTS and `WaitCommEvent` work as on a real port, with a few [limitations](docs/USB_PORTS.md#limitations) (interval timeouts, CTS, break). |
 | **Virtual null-modem pairs** | Two virtual ports wired together, so two programs can talk as if connected by a cable. Each program's DTR shows up at the other end as DSR and DCD. |
 | **Split** | Share one physical port (e.g. a GPS on `COM3`) with several programs. Each gets its own virtual port. |
-| **RTS and DTR to the device** | Choose which programs' RTS and DTR reach a physical port, for example to key a radio's PTT or reset a microcontroller through a split. Off until you turn it on in the connection's inspector. A program's RTS has a [limitation](docs/USB_PORTS.md#limitations). |
+| **RTS and DTR to the device** | Choose which programs' RTS and DTR reach a physical port, for example to key a radio's PTT or reset a microcontroller through a split. A program's DTR can also drive the port's RTS, and each line can be inverted, for interfaces that need it ([#29](https://github.com/RahulP5/SerialLoom/issues/29)). Off until you turn it on in the connection's inspector. A program's RTS has a [limitation](docs/USB_PORTS.md#limitations). |
 | **Join** | Merge several ports into one virtual port. |
 | **Bridge** | Wire any two endpoints: COM ↔ COM, COM ↔ TCP server or client, COM ↔ UDP. |
 | **Bus** | Every endpoint hears every other, like an RS-485 multidrop line. |

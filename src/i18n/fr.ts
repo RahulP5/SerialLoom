@@ -333,6 +333,13 @@ export const fr = {
   "inspector.linesTo": "Transmettre à {ports} :",
   "inspector.linesTip":
     "Quelles lignes de contrôle du programme sur ce port atteignent {ports}, par exemple pour passer une radio en émission (PTT) ou réinitialiser un microcontrôleur. Désactivées tant que vous ne les activez pas, car beaucoup de programmes activent les deux lignes à l'ouverture d'un port. Une ligne transmise par deux programmes est active tant que l'un d'eux l'active. Le point s'allume tant que le programme active la ligne. Windows ne signale un changement de RTS d'un programme qu'avec son prochain changement de DTR ou de paramètres du port : si un programme propose les deux, utilisez DTR.",
+  "inspector.linesDtrToRtsTip":
+    "Active et désactive RTS de {ports} avec le DTR du programme ; le RTS du programme lui-même n'est pas utilisé. Pour les appareils qui réagissent à RTS, comme le PTT d'une radio : réglez le programme sur DTR. Windows signale aussitôt les changements de DTR d'un programme, mais pas ceux de RTS.",
+  "inspector.linesInvert": "Inverser sur {ports} :",
+  "inspector.linesInvertTip":
+    "Pour les appareils qui attendent le niveau opposé : la ligne sur {ports} est active tant que le programme désactive la sienne. Si plusieurs programmes pilotent la ligne, l'inverser pour l'un l'inverse pour tous.",
+  "inspector.linesInverted":
+    "Inversé : {lines} sur {ports} est actif tant qu'aucun programme ne le désactive, même quand le programme est fermé. Assurez-vous que l'appareil connecté le supporte.",
   "inspector.linesSaving": "Enregistrement des lignes de contrôle",
   "inspector.dropped": "non transmis",
   "inspector.droppedTip": "La transmission a échoué",

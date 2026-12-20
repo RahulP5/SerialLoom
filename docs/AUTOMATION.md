@@ -210,6 +210,7 @@ Good to know:
 - **The real port must be free:** close it in other programs, and remove any other connection that uses it first. A real port can be in one running connection at a time.
 - **An existing virtual port:** use `{"kind": "virtual", "port": "COM41"}` instead of `newVirtual`.
 - **RTS and DTR to the device:** add `"lines": {"rts": true, "dtr": false}` to a `virtual` or `newVirtual` member to pass that program's RTS (or DTR) on to the real port, for example to key a radio's PTT. Off by default, because many programs raise both lines when they open a port. A line that several members pass on is on while any of them has it on, and goes off when their programs close the port or the connection stops. `setControlLines` changes it on a running connection. A program's RTS has a [limitation](USB_PORTS.md#limitations).
+- **DTR driving RTS, and inverted lines** ([#29](https://github.com/RahulP5/SerialLoom/issues/29)): `"lines": {"rtsFromDtr": true}` makes the program's DTR drive the real port's RTS, in place of the program's own RTS. Use it when the device reacts to RTS, such as a radio's PTT, and set the program to use DTR. `"invertRts": true` or `"invertDtr": true` inverts that line of the real port, if it is driven: it is on while the program's line is off, **also while no program has the virtual port open**, so make sure the connected device can handle that. If several members drive a line, inverting it for one inverts it for all. While the connection is stopped or SerialLoom is closed, the real port is closed and its lines are normally off, inverted or not.
 - **Unplugged devices:** if the device is missing, the connection still starts, reports `cannot open COM6` in `list --json`, and connects by itself when the device comes back.
 - **Undo:** `serialloom-cli delete COM41` removes the connection and the virtual ports it created. The real port is never changed.
 
@@ -249,7 +250,7 @@ Responses look like `{"ok": true, "result": â€¦}` or `{"ok": false, "error": "â€
 | `addMember` | `id`, `request` | the connection |
 | `removeMember` | `id`, `index`, `removeVirtualPort` (default true) | the connection |
 | `updateSimulator` | `id`, `index` (0 is the master, then the members), `gps`, `cycleMs`? | the connection |
-| `setControlLines` | `id`, `index` (a virtual port: 0 is the master, then the members), `lines`: `{"rts", "dtr"}` (each true or false) | the connection |
+| `setControlLines` | `id`, `index` (a virtual port: 0 is the master, then the members), `lines`: `{"rts", "dtr", "rtsFromDtr", "invertRts", "invertDtr"}` (each true or false; false when left out) | the connection |
 | `createVirtualPorts` | `names` | the new ports |
 | `renameVirtualPort` | `name`, `newName` | the port |
 | `removeVirtualPort` | `name` | nothing |

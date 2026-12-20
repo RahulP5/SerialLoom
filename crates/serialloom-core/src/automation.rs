@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use crate::Engine;
 use crate::error::{Error, Result};
-use crate::model::{ControlLines, CreateHubRequest, EndpointRequest, HubKind};
+use crate::model::{CreateHubRequest, EndpointRequest, HubKind, LinePassing};
 use crate::winpipe::{PipeListener, PipeStream, current_user_sid, process_user_sid};
 
 /// Version of the request/response format, reported by `ping`.
@@ -133,13 +133,13 @@ pub enum Request {
         #[serde(default)]
         cycle_ms: Option<u32>,
     },
-    /// Chooses which control lines (RTS, DTR) of the program on a virtual
-    /// port reach the serial ports it sends data to. `index` 0 is the
+    /// Chooses how the control lines (RTS, DTR) of the program on a virtual
+    /// port drive those of the serial ports it sends data to. `index` 0 is the
     /// master, then the members.
     SetControlLines {
         id: String,
         index: usize,
-        lines: ControlLines,
+        lines: LinePassing,
     },
     CreateVirtualPorts {
         names: Vec<String>,
@@ -232,11 +232,11 @@ pub fn execute(engine: &Engine, req: Request) -> Result<Value> {
                 kind: HubKind::Bridge,
                 master: EndpointRequest::NewVirtual {
                     name: a,
-                    lines: ControlLines::OFF,
+                    lines: LinePassing::NONE,
                 },
                 members: vec![EndpointRequest::NewVirtual {
                     name: b,
-                    lines: ControlLines::OFF,
+                    lines: LinePassing::NONE,
                 }],
                 autostart,
                 start: true,

@@ -8,7 +8,7 @@ import {
 } from "../lib/format";
 import { HUB_ICON } from "./nodes/HubNode";
 import {
-  NO_LINES, isGps, withGpsDefaults, type ControlLines, type HubView, type LineStatus, type MonitorRecord, type ReplaySettings,
+  NO_LINES, isGps, withGpsDefaults, type HubView, type LinePassing, type LineStatus, type MonitorRecord, type ReplaySettings,
 } from "../lib/types";
 import { useT } from "../i18n";
 import { GpsFields } from "./dialogs/EndpointEditor";
@@ -200,7 +200,7 @@ function HubInspector({ hub }: { hub: HubView }) {
                     </div>
                   )}
                   {e.spec.kind === "virtual" && linePorts.length > 0 && (
-                    <LinePassing
+                    <LinePassingPanel
                       hubId={spec.id}
                       index={i}
                       lines={e.spec.lines ?? NO_LINES}
@@ -245,37 +245,61 @@ function HubInspector({ hub }: { hub: HubView }) {
 }
 
 /**
- * Issue #26: which of the program's control lines reach the serial ports, such as RTS for a radio's
- * PTT. A dot lights while the program has that line on.
+ * Issues #26 and #29: how the program's control lines drive the serial ports', such as RTS for a
+ * radio's PTT. A dot lights while the program has that line on.
  */
-function LinePassing({ hubId, index, lines, program, ports }: {
+function LinePassingPanel({ hubId, index, lines, program, ports }: {
   hubId: string;
   index: number;
-  lines: ControlLines;
+  lines: LinePassing;
   program: LineStatus | null | undefined;
   ports: string;
 }) {
   const run = useStore((s) => s.run);
   const t = useT();
-  const toggle = (line: keyof ControlLines) =>
-    run(t("inspector.linesSaving"), () => api.setControlLines(hubId, index, { ...lines, [line]: !lines[line] }));
+  const { rts, dtr, rtsFromDtr = false, invertRts = false, invertDtr = false } = lines;
+  const drivesRts = rts || rtsFromDtr;
+  // An inversion goes with its line: turning the line on again starts without it.
+  const save = (next: LinePassing) =>
+    void run(t("inspector.linesSaving"), () => api.setControlLines(hubId, index, {
+      ...next,
+      invertRts: (next.rts || next.rtsFromDtr) && next.invertRts,
+      invertDtr: next.dtr && next.invertDtr,
+    }));
+  const chip = (label: string, on: boolean, toggle: () => void, tip?: string, lit?: boolean) => (
+    <button
+      key={label}
+      aria-pressed={on}
+      title={tip}
+      onClick={toggle}
+      className={clsx(
+        "chip shrink-0 gap-1 border font-mono",
+        on ? "border-loom-500 bg-loom-500/20 text-ink-0" : "border-ink-700 bg-ink-900 text-ink-400 hover:text-ink-200",
+      )}
+    >
+      {lit !== undefined && <span className={clsx("h-1.5 w-1.5 rounded-full", lit ? "bg-emerald-400" : "bg-ink-600")} />}
+      {label}
+    </button>
+  );
+  const inverted = [invertRts && "RTS", invertDtr && "DTR"].filter(Boolean).join(", ");
   return (
-    <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-ink-400" title={t("inspector.linesTip", { ports })}>
-      <span className="min-w-0 truncate">{t("inspector.linesTo", { ports })}</span>
-      {(["rts", "dtr"] as const).map((line) => (
-        <button
-          key={line}
-          aria-pressed={lines[line]}
-          onClick={() => void toggle(line)}
-          className={clsx(
-            "chip shrink-0 gap-1 border font-mono",
-            lines[line] ? "border-loom-500 bg-loom-500/20 text-ink-0" : "border-ink-700 bg-ink-900 text-ink-400 hover:text-ink-200",
-          )}
-        >
-          <span className={clsx("h-1.5 w-1.5 rounded-full", program?.[line] ? "bg-emerald-400" : "bg-ink-600")} />
-          {line.toUpperCase()}
-        </button>
-      ))}
+    <div className="mt-1.5 space-y-1 text-[11px] text-ink-400">
+      <div className="flex flex-wrap items-center gap-1.5" title={t("inspector.linesTip", { ports })}>
+        <span className="min-w-0 truncate">{t("inspector.linesTo", { ports })}</span>
+        {chip("RTS", rts && !rtsFromDtr, () => save({ ...lines, rts: !rts || rtsFromDtr, rtsFromDtr: false }),
+          undefined, program?.rts ?? false)}
+        {chip("DTR", dtr, () => save({ ...lines, dtr: !dtr }), undefined, program?.dtr ?? false)}
+        {chip("DTR → RTS", rtsFromDtr, () => save({ ...lines, rts: false, rtsFromDtr: !rtsFromDtr }),
+          t("inspector.linesDtrToRtsTip", { ports }), program?.dtr ?? false)}
+      </div>
+      {(drivesRts || dtr) && (
+        <div className="flex flex-wrap items-center gap-1.5" title={t("inspector.linesInvertTip", { ports })}>
+          <span>{t("inspector.linesInvert", { ports })}</span>
+          {drivesRts && chip("RTS", invertRts, () => save({ ...lines, invertRts: !invertRts }))}
+          {dtr && chip("DTR", invertDtr, () => save({ ...lines, invertDtr: !invertDtr }))}
+        </div>
+      )}
+      {inverted && <p className="text-amber-300">{t("inspector.linesInverted", { lines: inverted, ports })}</p>}
     </div>
   );
 }

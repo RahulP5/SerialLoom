@@ -438,11 +438,11 @@ impl Engine {
         Ok(view)
     }
 
-    /// Chooses which control lines (RTS, DTR) of the program on a virtual
-    /// port reach the serial ports it sends data to. Saved with the
+    /// Chooses how the control lines (RTS, DTR) of the program on a virtual
+    /// port drive those of the serial ports it sends data to. Saved with the
     /// connection; a running one takes them on at once. `index` 0 is the
     /// master, then the members.
-    pub fn set_control_lines(&self, id: &str, index: usize, lines: ControlLines) -> Result<HubView> {
+    pub fn set_control_lines(&self, id: &str, index: usize, lines: LinePassing) -> Result<HubView> {
         let view = {
             let mut hubs = self.hubs.lock();
             let idx = position(&hubs, id)?;
@@ -773,11 +773,11 @@ mod tests {
             members: vec![
                 EndpointRequest::NewVirtual {
                     name: "COM20".into(),
-                    lines: ControlLines::OFF,
+                    lines: LinePassing::NONE,
                 },
                 EndpointRequest::NewVirtual {
                     name: "COM#".into(),
-                    lines: ControlLines::OFF,
+                    lines: LinePassing::NONE,
                 },
             ],
             autostart: false,
@@ -858,7 +858,7 @@ mod tests {
             hub.spec.members[0].spec,
             EndpointSpec::Virtual {
                 port: "COM20".into(),
-                lines: ControlLines::OFF
+                lines: LinePassing::NONE
             }
         );
         assert!(hub.spec.members[0].created);
@@ -887,11 +887,11 @@ mod tests {
                 kind: HubKind::Bridge,
                 master: EndpointRequest::NewVirtual {
                     name: "COM30".into(),
-                    lines: ControlLines::OFF,
+                    lines: LinePassing::NONE,
                 },
                 members: vec![EndpointRequest::NewVirtual {
                     name: "COM31".into(),
-                    lines: ControlLines::OFF,
+                    lines: LinePassing::NONE,
                 }],
                 autostart: false,
                 start: true,
@@ -919,11 +919,11 @@ mod tests {
                 kind: HubKind::Bridge,
                 master: EndpointRequest::NewVirtual {
                     name: "COM30".into(),
-                    lines: ControlLines::OFF,
+                    lines: LinePassing::NONE,
                 },
                 members: vec![EndpointRequest::NewVirtual {
                     name: "COM31".into(),
-                    lines: ControlLines::OFF,
+                    lines: LinePassing::NONE,
                 }],
                 autostart: false,
                 start: false,
@@ -937,7 +937,7 @@ mod tests {
             spec.master.spec,
             EndpointSpec::Virtual {
                 port: "COM40".into(),
-                lines: ControlLines::OFF
+                lines: LinePassing::NONE
             }
         );
         assert!(e.rename_virtual_port("COM40", "COM31").is_err(), "number in use");
@@ -970,7 +970,7 @@ mod tests {
         let mut req = split_request();
         req.members[0] = EndpointRequest::NewVirtual {
             name: "COM1 & x".into(),
-            lines: ControlLines::OFF,
+            lines: LinePassing::NONE,
         };
         assert!(e.create_hub(req).is_err());
     }
@@ -1013,9 +1013,10 @@ mod tests {
     fn control_lines_are_saved_per_virtual_port() {
         let dir = std::env::temp_dir().join(format!("serialloom-lines-{}", std::process::id()));
         let path = dir.join("topology.json");
-        let ptt = ControlLines {
-            rts: true,
-            dtr: false,
+        let ptt = LinePassing {
+            rts_from_dtr: true,
+            invert_rts: true,
+            ..LinePassing::NONE
         };
         let id = {
             let e = Engine::new(Arc::new(DemoDriver::new()), Some(path.clone()));
@@ -1027,9 +1028,9 @@ mod tests {
             request.start = true;
             request.members[1] = EndpointRequest::NewVirtual {
                 name: "COM#".into(),
-                lines: ControlLines {
-                    rts: false,
+                lines: LinePassing {
                     dtr: true,
+                    ..LinePassing::NONE
                 },
             };
             let hub = e.create_hub(request).unwrap();
@@ -1040,9 +1041,9 @@ mod tests {
             };
             assert_eq!(
                 lines_of(&e.hubs()[0], 1),
-                ControlLines {
-                    rts: false,
-                    dtr: true
+                LinePassing {
+                    dtr: true,
+                    ..LinePassing::NONE
                 }
             );
 

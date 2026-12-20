@@ -5,7 +5,7 @@ import type {
   AppInfo,
   AppSettings,
   AutomationInfo,
-  ControlLines,
+  LinePassing,
   CreateHubRequest,
   DriverInfo,
   EndpointRequest,
@@ -39,7 +39,7 @@ export interface Api {
   /** Changes a GPS simulator's settings; a running one takes them on at once. Index 0 is the master. */
   updateSimulator(id: string, index: number, gps: GpsSettings, cycleMs?: number): Promise<HubView>;
   /** Chooses which control lines of the program on a virtual port reach the serial ports it sends to; a running hub takes them on at once. Index 0 is the master. */
-  setControlLines(id: string, index: number, lines: ControlLines): Promise<HubView>;
+  setControlLines(id: string, index: number, lines: LinePassing): Promise<HubView>;
   deleteHub(id: string, removeVirtualPorts: boolean): Promise<void>;
   addMember(id: string, request: EndpointRequest): Promise<HubView>;
   removeMember(id: string, index: number, removeVirtualPort: boolean): Promise<HubView>;

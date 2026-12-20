@@ -333,6 +333,13 @@ export const ptBR: Messages = {
   "inspector.linesTo": "Passar para {ports}:",
   "inspector.linesTip":
     "Quais linhas de controle do programa nesta porta chegam a {ports}, por exemplo para acionar o PTT de um rádio ou reiniciar um microcontrolador. Desligadas até você ligá-las, pois muitos programas ativam as duas linhas ao abrir uma porta. Uma linha passada por dois programas fica ativa enquanto qualquer um deles a ativar. O ponto acende enquanto o programa mantém a linha ativa. O Windows só informa uma mudança de RTS de um programa junto com a próxima mudança de DTR ou das configurações da porta: se um programa oferecer as duas, use DTR.",
+  "inspector.linesDtrToRtsTip":
+    "Liga e desliga o RTS de {ports} com o DTR do programa; o RTS do próprio programa não é usado. Para dispositivos que reagem ao RTS, como o PTT de um rádio: configure o programa para usar DTR. O Windows informa na hora as mudanças de DTR de um programa, mas não as de RTS.",
+  "inspector.linesInvert": "Inverter em {ports}:",
+  "inspector.linesInvertTip":
+    "Para dispositivos que esperam o nível oposto: a linha em {ports} fica ativa enquanto o programa mantém a dele inativa. Se vários programas controlam a linha, invertê-la para um inverte para todos.",
+  "inspector.linesInverted":
+    "Invertido: {lines} em {ports} fica ativo sempre que nenhum programa o desativa, mesmo com o programa fechado. Verifique se o dispositivo conectado aceita isso.",
   "inspector.linesSaving": "Salvando as linhas de controle",
   "inspector.dropped": "descartado",
   "inspector.droppedTip": "Não pôde ser entregue",

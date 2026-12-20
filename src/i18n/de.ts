@@ -339,6 +339,13 @@ export const de: Messages = {
   "inspector.linesTo": "An {ports} weitergeben:",
   "inspector.linesTip":
     "Welche Steuerleitungen des Programms an diesem Port {ports} erreichen, etwa um die PTT eines Funkgeräts zu tasten oder einen Mikrocontroller zurückzusetzen. Aus, bis Sie sie einschalten, denn viele Programme setzen beim Öffnen eines Ports beide Leitungen. Eine Leitung, die zwei Programme weitergeben, ist an, solange eines sie gesetzt hat. Der Punkt leuchtet, solange das Programm die Leitung gesetzt hat. Windows meldet eine RTS-Änderung eines Programms erst mit seiner nächsten DTR- oder Port-Einstellungsänderung: Bietet ein Programm beides an, verwenden Sie DTR.",
+  "inspector.linesDtrToRtsTip":
+    "Schaltet RTS von {ports} mit dem DTR des Programms ein und aus; das eigene RTS des Programms wird nicht verwendet. Für Geräte, die auf RTS reagieren, etwa die PTT eines Funkgeräts: Stellen Sie das Programm auf DTR ein. DTR-Änderungen eines Programms meldet Windows sofort, RTS-Änderungen nicht.",
+  "inspector.linesInvert": "An {ports} invertieren:",
+  "inspector.linesInvertTip":
+    "Für Geräte, die den umgekehrten Pegel erwarten: Die Leitung an {ports} ist an, solange das Programm seine Leitung ausgeschaltet hat. Steuern mehrere Programme die Leitung, gilt die Invertierung eines Programms für alle.",
+  "inspector.linesInverted":
+    "Invertiert: {lines} an {ports} ist immer an, wenn kein Programm die Leitung ausschaltet, auch bei geschlossenem Programm. Stellen Sie sicher, dass das angeschlossene Gerät damit zurechtkommt.",
   "inspector.linesSaving": "Steuerleitungen werden gespeichert",
   "inspector.dropped": "verworfen",
   "inspector.droppedTip": "Konnte nicht zugestellt werden",

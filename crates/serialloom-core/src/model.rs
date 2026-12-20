@@ -300,9 +300,8 @@ pub enum UdpFraming {
 }
 
 /// The RTS and DTR output lines: a program's as it sets them on a virtual
-/// port, or which of them a virtual port passes on.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+/// port, or a serial port's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ControlLines {
     pub rts: bool,
     pub dtr: bool,
@@ -313,9 +312,44 @@ impl ControlLines {
         rts: false,
         dtr: false,
     };
+}
 
-    pub fn is_off(&self) -> bool {
-        *self == Self::OFF
+/// How the lines of the program on a virtual port drive the RTS and DTR of
+/// the serial ports that virtual port sends data to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LinePassing {
+    /// The serial port's RTS follows the program's RTS.
+    pub rts: bool,
+    /// The serial port's DTR follows the program's DTR.
+    pub dtr: bool,
+    /// Issue #29: the serial port's RTS follows the program's DTR, not its
+    /// RTS. Windows reports every DTR change at once, but an RTS change only
+    /// with the next DTR or settings change, too late to key a radio whose
+    /// interface needs RTS. Separate from `rts`, so that versions without it
+    /// pass nothing on instead of the program's RTS.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rts_from_dtr: bool,
+    /// The serial port's RTS, if driven, is on while the program's line is
+    /// off, also while no program has the virtual port open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub invert_rts: bool,
+    /// The same for the serial port's DTR.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub invert_dtr: bool,
+}
+
+impl LinePassing {
+    pub const NONE: Self = Self {
+        rts: false,
+        dtr: false,
+        rts_from_dtr: false,
+        invert_rts: false,
+        invert_dtr: false,
+    };
+
+    pub fn is_none(&self) -> bool {
+        *self == Self::NONE
     }
 }
 
@@ -336,8 +370,8 @@ pub enum EndpointSpec {
         /// The program's control lines that reach the serial ports this
         /// endpoint sends to, for example RTS keying a radio's PTT. Off by
         /// default: many programs raise RTS and DTR as they open a port.
-        #[serde(default, skip_serializing_if = "ControlLines::is_off")]
-        lines: ControlLines,
+        #[serde(default, skip_serializing_if = "LinePassing::is_none")]
+        lines: LinePassing,
     },
     /// Listen for one TCP client (the newest client replaces older ones).
     TcpServer {
@@ -481,7 +515,7 @@ pub enum EndpointRequest {
     Virtual {
         port: String,
         #[serde(default)]
-        lines: ControlLines,
+        lines: LinePassing,
     },
     TcpServer {
         bind: String,
@@ -502,7 +536,7 @@ pub enum EndpointRequest {
         /// `COM20`, or `COM#` to pick the next free number.
         name: String,
         #[serde(default)]
-        lines: ControlLines,
+        lines: LinePassing,
     },
 }
 
@@ -727,7 +761,7 @@ mod tests {
         assert!(matches!(req, EndpointRequest::NewVirtual { .. }));
         let spec = EndpointSpec::Virtual {
             port: "COM20".into(),
-            lines: ControlLines::OFF,
+            lines: LinePassing::NONE,
         };
         assert_eq!(
             serde_json::to_string(&spec).unwrap(),
@@ -744,14 +778,14 @@ mod tests {
             spec,
             EndpointSpec::Virtual {
                 port: "COM20".into(),
-                lines: ControlLines::OFF
+                lines: LinePassing::NONE
             }
         );
         let spec = EndpointSpec::Virtual {
             port: "COM20".into(),
-            lines: ControlLines {
+            lines: LinePassing {
                 rts: true,
-                dtr: false,
+                ..LinePassing::NONE
             },
         };
         let json = serde_json::to_string(&spec).unwrap();
@@ -767,11 +801,28 @@ mod tests {
             req,
             EndpointRequest::NewVirtual {
                 name: "COM#".into(),
-                lines: ControlLines {
-                    rts: false,
-                    dtr: true
+                lines: LinePassing {
+                    dtr: true,
+                    ..LinePassing::NONE
                 }
             }
         );
+
+        // Issue #29. `rts` stays false: 0.5.1 ignores the new fields, and
+        // must not pass the program's RTS on instead.
+        let spec = EndpointSpec::Virtual {
+            port: "COM20".into(),
+            lines: LinePassing {
+                rts_from_dtr: true,
+                invert_rts: true,
+                ..LinePassing::NONE
+            },
+        };
+        let json = serde_json::to_string(&spec).unwrap();
+        assert_eq!(
+            json,
+            r#"{"kind":"virtual","port":"COM20","lines":{"rts":false,"dtr":false,"rtsFromDtr":true,"invertRts":true}}"#
+        );
+        assert_eq!(serde_json::from_str::<EndpointSpec>(&json).unwrap(), spec);
     }
 }

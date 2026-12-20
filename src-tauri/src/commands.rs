@@ -279,7 +279,7 @@ pub async fn set_control_lines(
     state: State<'_, AppState>,
     id: String,
     index: usize,
-    lines: serialloom_core::model::ControlLines,
+    lines: serialloom_core::model::LinePassing,
 ) -> CmdResult<HubView> {
     blocking(&state, move |e| e.set_control_lines(&id, index, lines)).await
 }

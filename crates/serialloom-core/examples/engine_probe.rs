@@ -8,7 +8,7 @@ fn main() {
     use serialloom_core::Engine;
     use serialloom_core::driver::native::{ADMIN_FLAG, admin_main};
     use serialloom_core::driver::usb::UsbDriver;
-    use serialloom_core::model::{ControlLines, CreateHubRequest, EndpointRequest, HubKind};
+    use serialloom_core::model::{CreateHubRequest, EndpointRequest, HubKind, LinePassing};
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     serialloom_core::logging::init("probe");
@@ -27,11 +27,11 @@ fn main() {
         kind: HubKind::Bridge,
         master: EndpointRequest::NewVirtual {
             name: a.clone(),
-            lines: ControlLines::OFF,
+            lines: LinePassing::NONE,
         },
         members: vec![EndpointRequest::NewVirtual {
             name: b.clone(),
-            lines: ControlLines::OFF,
+            lines: LinePassing::NONE,
         }],
         autostart: true,
         start: true,

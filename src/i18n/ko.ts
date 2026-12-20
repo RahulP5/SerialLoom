@@ -332,6 +332,13 @@ export const ko: Messages = {
   "inspector.linesTo": "{ports}(으)로 전달:",
   "inspector.linesTip":
     "이 포트의 프로그램 제어선 중 {ports}에 전달할 선입니다. 예를 들어 무전기 PTT를 켜거나 마이크로컨트롤러를 리셋할 때 씁니다. 많은 프로그램이 포트를 열 때 두 선을 모두 켜므로 직접 켜기 전까지는 전달하지 않습니다. 두 프로그램이 전달하는 선은 둘 중 하나라도 켜면 켜집니다. 프로그램이 선을 켠 동안 점이 켜집니다. Windows는 프로그램의 RTS 변경을 다음 DTR 또는 포트 설정 변경과 함께만 알립니다. 프로그램이 둘 다 지원하면 DTR을 사용하세요.",
+  "inspector.linesDtrToRtsTip":
+    "프로그램의 DTR로 {ports}의 RTS를 켜고 끕니다. 프로그램 자체의 RTS는 사용하지 않습니다. 무전기 PTT처럼 RTS에 반응하는 장치용입니다. 프로그램이 DTR을 사용하도록 설정하세요. Windows는 프로그램의 DTR 변경은 즉시 알리지만 RTS 변경은 그렇지 않습니다.",
+  "inspector.linesInvert": "{ports}에서 반전:",
+  "inspector.linesInvertTip":
+    "반대 레벨이 필요한 장치용입니다. 프로그램이 선을 끈 동안 {ports}의 선이 켜집니다. 여러 프로그램이 같은 선을 제어하면 하나만 반전해도 모두에 적용됩니다.",
+  "inspector.linesInverted":
+    "반전됨: 프로그램이 끄지 않는 한 {ports}의 {lines}이(가) 켜져 있으며, 프로그램이 닫혀 있을 때도 마찬가지입니다. 연결된 장치에 문제가 없는지 확인하세요.",
   "inspector.linesSaving": "제어선 저장 중",
   "inspector.dropped": "버려짐",
   "inspector.droppedTip": "전달하지 못함",

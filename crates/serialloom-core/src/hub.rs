@@ -21,8 +21,8 @@ use parking_lot::{Condvar, Mutex};
 use crate::capture::{self, Capture, CaptureAction, CaptureStatus, Direction};
 use crate::driver::{ControlChannel, PortDriver};
 use crate::model::{
-    ControlLines, EndpointSpec, EndpointStatus, FlowControl, HubKind, HubSpec, LineStatus, MonitorRecord,
-    Parity, SerialSettings, StopBits, route_targets,
+    ControlLines, EndpointSpec, EndpointStatus, FlowControl, HubKind, HubSpec, LinePassing, LineStatus,
+    MonitorRecord, Parity, SerialSettings, StopBits, route_targets,
 };
 
 const READ_TIMEOUT: Duration = Duration::from_millis(25);
@@ -239,13 +239,13 @@ impl LineOutput for Box<dyn serialport::SerialPort> {
 
 /// Issue #26: RTS and DTR of programs on virtual ports, passed on to the
 /// serial ports those virtual ports send data to (a radio's PTT, a
-/// microcontroller's reset). A line follows the programs that pass it on:
-/// on while any of them has it on. Lines nobody passes on keep what the
-/// port opened with.
+/// microcontroller's reset). A line follows the programs that drive it:
+/// on while any of them has its line on, or the other way round if inverted
+/// (issue #29). Lines nobody drives keep what the port opened with.
 struct Lines {
     kind: HubKind,
-    /// Per endpoint: which lines it passes on (virtual ports only).
-    pass: Vec<ControlLines>,
+    /// Per endpoint: how it passes lines on (virtual ports only).
+    pass: Vec<LinePassing>,
     /// Per endpoint: the program's lines, as last taken from its virtual port.
     program: Vec<ControlLines>,
     /// Per endpoint: a serial port's lines as it opens (DTR off, RTS on
@@ -259,7 +259,7 @@ struct Lines {
 }
 
 impl Lines {
-    fn new(kind: HubKind, pass: Vec<ControlLines>, idle: Vec<ControlLines>) -> Self {
+    fn new(kind: HubKind, pass: Vec<LinePassing>, idle: Vec<ControlLines>) -> Self {
         let count = pass.len();
         let mut lines = Self {
             kind,
@@ -294,18 +294,38 @@ impl Lines {
         let sources: Vec<usize> = (0..count)
             .filter(|&s| s != target && route_targets(self.kind, count, s).contains(&target))
             .collect();
-        let follow = |line: fn(&ControlLines) -> bool, idle: bool| {
-            let mut driving = sources.iter().filter(|&&s| line(&self.pass[s])).peekable();
-            if driving.peek().is_none() {
-                idle
-            } else {
-                driving.any(|&s| line(&self.program[s]))
+        // `drive`: the program's line that drives this one (none: the port
+        // does not pass it on), and whether it is inverted.
+        let follow = |drive: fn(&LinePassing, &ControlLines) -> (Option<bool>, bool), idle: bool| {
+            let mut driven = None;
+            let mut invert = false;
+            for &s in &sources {
+                if let (Some(on), inverted) = drive(&self.pass[s], &self.program[s]) {
+                    driven = Some(driven.unwrap_or(false) || on);
+                    invert |= inverted;
+                }
             }
+            // Inverted last: with two programs, either can key an active-low
+            // line. Inverting each first would need both to key it.
+            driven.map_or(idle, |on| on != invert)
         };
         let idle = self.idle[target];
         ControlLines {
-            rts: follow(|l| l.rts, idle.rts),
-            dtr: follow(|l| l.dtr, idle.dtr),
+            rts: follow(
+                |pass, program| {
+                    let on = if pass.rts_from_dtr {
+                        Some(program.dtr)
+                    } else {
+                        pass.rts.then_some(program.rts)
+                    };
+                    (on, pass.invert_rts)
+                },
+                idle.rts,
+            ),
+            dtr: follow(
+                |pass, program| (pass.dtr.then_some(program.dtr), pass.invert_dtr),
+                idle.dtr,
+            ),
         }
     }
 }
@@ -563,8 +583,8 @@ impl Shared {
         }
     }
 
-    /// Which lines the virtual port at `idx` passes on, while running.
-    fn pass_lines(&self, idx: usize, pass: ControlLines) {
+    /// How the virtual port at `idx` passes lines on, while running.
+    fn pass_lines(&self, idx: usize, pass: LinePassing) {
         let mut table = self.lines.lock();
         table.pass[idx] = pass;
         table.update();
@@ -726,7 +746,7 @@ impl HubRuntime {
                     .iter()
                     .map(|e| match e {
                         EndpointSpec::Virtual { lines, .. } => *lines,
-                        _ => ControlLines::OFF,
+                        _ => LinePassing::NONE,
                     })
                     .collect(),
                 endpoints.iter().map(idle_lines).collect(),
@@ -774,9 +794,9 @@ impl HubRuntime {
         self.shared.counters.iter().map(Counters::snapshot).collect()
     }
 
-    /// Changes which control lines the virtual port at `index` passes on;
-    /// they take effect at once.
-    pub(crate) fn set_control_lines(&self, index: usize, lines: ControlLines) {
+    /// Changes how the virtual port at `index` passes control lines on;
+    /// takes effect at once.
+    pub(crate) fn set_control_lines(&self, index: usize, lines: LinePassing) {
         if index < self.shared.counters.len() {
             self.shared.pass_lines(index, lines);
         }
@@ -1515,7 +1535,7 @@ mod tests {
             simulators: (0..n).map(|_| None).collect(),
             lines: Mutex::new(Lines::new(
                 kind,
-                vec![ControlLines::OFF; n],
+                vec![LinePassing::NONE; n],
                 vec![ControlLines::OFF; n],
             )),
         }
@@ -1788,7 +1808,7 @@ mod tests {
     fn virt(port: &str) -> HubEndpoint {
         ep(EndpointSpec::Virtual {
             port: port.into(),
-            lines: ControlLines::OFF,
+            lines: LinePassing::NONE,
         })
     }
 
@@ -1929,6 +1949,14 @@ mod tests {
         ControlLines { rts, dtr }
     }
 
+    fn pass(rts: bool, dtr: bool) -> LinePassing {
+        LinePassing {
+            rts,
+            dtr,
+            ..LinePassing::NONE
+        }
+    }
+
     /// Plays the thread of serial port `idx` between two reads.
     struct SerialSide {
         idx: usize,
@@ -1958,8 +1986,8 @@ mod tests {
     #[test]
     fn programs_drive_the_serial_port_lines() {
         let sh = shared(HubKind::Split, vec![false, true, true]);
-        sh.pass_lines(1, lines(true, true));
-        sh.pass_lines(2, lines(false, true));
+        sh.pass_lines(1, pass(true, true));
+        sh.pass_lines(2, pass(false, true));
         let mut radio = SerialSide::open(&sh, 0, ControlLines::OFF);
         assert_eq!(radio.port.take(), vec![], "nothing on yet");
 
@@ -1990,7 +2018,7 @@ mod tests {
         // Turned off while running: the line goes back to how the port opened.
         sh.program_lines(1, lines(true, false));
         assert_eq!(radio.sets(&sh), vec![("rts", true), ("dtr", false)]);
-        sh.pass_lines(1, lines(false, true));
+        sh.pass_lines(1, pass(false, true));
         assert_eq!(radio.sets(&sh), vec![("rts", false), ("dtr", false)]);
 
         // The port reopens while a program holds DTR on: it gets DTR at
@@ -2003,6 +2031,99 @@ mod tests {
         assert_eq!(reopened.sets(&sh), vec![]);
     }
 
+    /// Issue #29: a radio interface that keys on RTS, with a program that
+    /// keys with DTR (WSJT-X). The program's own RTS, on from the moment it
+    /// opens the port, never reaches the radio, and DTR stays off.
+    #[test]
+    fn a_programs_dtr_drives_rts() {
+        let sh = shared(HubKind::Bridge, vec![false, true]);
+        let ptt = LinePassing {
+            rts_from_dtr: true,
+            ..LinePassing::NONE
+        };
+        sh.pass_lines(1, ptt);
+        let mut radio = SerialSide::open(&sh, 0, ControlLines::OFF);
+        sh.program_lines(1, lines(true, false));
+        assert_eq!(radio.port.take(), vec![]);
+        assert_eq!(radio.sets(&sh), vec![], "RTS alone does not key");
+        sh.program_lines(1, lines(true, true));
+        assert_eq!(radio.sets(&sh), vec![("rts", true), ("dtr", false)]);
+        sh.program_lines(1, lines(true, false));
+        assert_eq!(radio.sets(&sh), vec![("rts", false), ("dtr", false)]);
+
+        // It replaces the program's RTS even with `rts` on, and DTR can
+        // still be passed on as well.
+        sh.pass_lines(
+            1,
+            LinePassing {
+                rts: true,
+                dtr: true,
+                ..ptt
+            },
+        );
+        assert_eq!(radio.sets(&sh), vec![]);
+        sh.program_lines(1, lines(true, true));
+        assert_eq!(radio.sets(&sh), vec![("rts", true), ("dtr", true)]);
+
+        // The program closes the port, or SerialLoom loses it, while keyed.
+        sh.program_lines(1, ControlLines::OFF);
+        assert_eq!(radio.sets(&sh), vec![("rts", false), ("dtr", false)]);
+    }
+
+    /// Issue #29: an inverted line is on while the program's is off, also
+    /// before a program opens the port. Inverting a line nobody drives does
+    /// nothing.
+    #[test]
+    fn inverted_lines() {
+        let sh = shared(HubKind::Split, vec![false, true, true]);
+        let inverted = LinePassing {
+            rts_from_dtr: true,
+            invert_rts: true,
+            invert_dtr: true,
+            ..LinePassing::NONE
+        };
+        sh.pass_lines(1, inverted);
+        let mut radio = SerialSide::open(&sh, 0, ControlLines::OFF);
+        assert_eq!(radio.port.take(), vec![("rts", true), ("dtr", false)]);
+        sh.program_lines(1, lines(true, true));
+        assert_eq!(radio.sets(&sh), vec![("rts", false), ("dtr", false)]);
+        sh.program_lines(1, ControlLines::OFF);
+        assert_eq!(radio.sets(&sh), vec![("rts", true), ("dtr", false)]);
+
+        // Two programs share the line: either one keys it, whether or not
+        // both ask for the inversion.
+        for second in [
+            inverted,
+            LinePassing {
+                invert_rts: false,
+                ..inverted
+            },
+        ] {
+            sh.pass_lines(2, second);
+            assert_eq!(radio.sets(&sh), vec![]);
+            for program in [1, 2] {
+                sh.program_lines(program, lines(false, true));
+                assert_eq!(radio.sets(&sh), vec![("rts", false), ("dtr", false)]);
+                sh.program_lines(program, ControlLines::OFF);
+                assert_eq!(radio.sets(&sh), vec![("rts", true), ("dtr", false)]);
+            }
+        }
+
+        // Inverted DTR, then everything turned off while running.
+        sh.pass_lines(2, LinePassing::NONE);
+        sh.pass_lines(
+            1,
+            LinePassing {
+                dtr: true,
+                invert_dtr: true,
+                ..LinePassing::NONE
+            },
+        );
+        assert_eq!(radio.sets(&sh), vec![("rts", false), ("dtr", true)]);
+        sh.pass_lines(1, LinePassing::NONE);
+        assert_eq!(radio.sets(&sh), vec![("dtr", false)]);
+    }
+
     /// Lines nobody passes on keep what the port opened with, such as RTS
     /// on for RTS/CTS flow control. Lines follow the data: in a join the
     /// master's program reaches every serial member, a member's only the
@@ -2010,8 +2131,8 @@ mod tests {
     #[test]
     fn lines_follow_the_data_routes() {
         let sh = shared(HubKind::Join, vec![true, false, false, true]);
-        sh.pass_lines(0, lines(true, false));
-        sh.pass_lines(3, lines(true, true));
+        sh.pass_lines(0, pass(true, false));
+        sh.pass_lines(3, pass(true, true));
         let mut a = SerialSide::open(&sh, 1, lines(true, false));
         let mut b = SerialSide::open(&sh, 2, ControlLines::OFF);
         assert_eq!(
@@ -2027,7 +2148,7 @@ mod tests {
         assert_eq!((a.sets(&sh), b.sets(&sh)), (vec![], vec![]));
 
         let sh = shared(HubKind::Bus, vec![true, false, true]);
-        sh.pass_lines(2, lines(false, true));
+        sh.pass_lines(2, pass(false, true));
         let mut serial = SerialSide::open(&sh, 1, ControlLines::OFF);
         sh.program_lines(2, lines(true, true));
         assert_eq!(serial.sets(&sh), vec![("dtr", true)]);
@@ -2041,7 +2162,7 @@ mod tests {
         let wire = Arc::new(Wire::default());
         let driver = WireDriver(vec![("COM2".into(), Arc::clone(&wire))]);
         let sh = shared(HubKind::Split, vec![false, true]);
-        sh.pass_lines(1, lines(true, true));
+        sh.pass_lines(1, pass(true, true));
         let mut device = SerialSide::open(&sh, 0, ControlLines::OFF);
         let mut seen = Vec::new();
         let mut expect = |device: &mut SerialSide, want: &[(&str, bool)]| {
